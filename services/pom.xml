@@ -24,6 +24,7 @@
         <module>tenant-service</module>
         <module>customer-service</module>
         <module>product-service</module>
+        <module>invoice-service</module>
     </modules>
 
     <properties>

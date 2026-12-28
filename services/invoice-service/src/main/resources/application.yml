@@ -4,27 +4,58 @@ server:
 spring:
   application:
     name: invoice-service
-
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../../.env[.properties]
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/invox_db}
     username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
-
+  data:
+    web:
+      pageable:
+        max-page-size: 100
   jpa:
+    open-in-view: false
     hibernate:
-      ddl-auto: update
-    show-sql: true
+      ddl-auto: validate
     properties:
       hibernate:
-        format_sql: true
-        dialect: org.hibernate.dialect.PostgreSQLDialect
+        default_schema: invoice
+  flyway:
+    enabled: true
+    schemas: invoice
+    default-schema: invoice
+    create-schemas: true
 
+invox:
   security:
-    oauth2:
-      resourceserver:
-        jwt:
-          jwk-set-uri: https://api.asgardeo.io/t/${ASGARDEO_ORG:invox}/oauth2/jwks
+    apim-assertion:
+      issuer: ${APIM_JWT_ISSUER:${APIM_ASSERTION_ISSUER:https://localhost:9443/oauth2/token}}
+      public-key-pem: ${APIM_ASSERTION_PUBLIC_KEY_PEM:}
+      public-key-path: ${APIM_ASSERTION_PUBLIC_KEY_PATH:}
+      jwks-uri: ${APIM_ASSERTION_JWKS_URI:}
+      expected-audience: ${APIM_ASSERTION_AUDIENCE:}
+    workspace-token:
+      issuer: ${WORKSPACE_TOKEN_ISSUER:invox-tenant-service}
+      jwks-uri: ${TENANT_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+    permit-all-paths:
+      - /actuator/health/**
+      - /actuator/info
+  services:
+    tenant-url: ${TENANT_SERVICE_URL:http://localhost:8081}
+    tenant-connect-timeout-ms: ${TENANT_SERVICE_CONNECT_TIMEOUT_MS:1500}
+    tenant-read-timeout-ms: ${TENANT_SERVICE_READ_TIMEOUT_MS:2000}
+  invoice:
+    number-prefix: ${INVOICE_NUMBER_PREFIX:INV}
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
 
 management:
   endpoints:
@@ -33,9 +64,10 @@ management:
         include: health,info
   endpoint:
     health:
-      show-details: always
-
-logging:
-  level:
-    com.invox.invoice: DEBUG
-    org.springframework.security: INFO
+      probes:
+        enabled: true
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true

@@ -1,0 +1,29 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:invoice_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: invoice
+  flyway:
+    enabled: true
+    schemas: invoice
+    default-schema: invoice
+    create-schemas: true
+
+invox:
+  security:
+    workspace-token:
+      jwks-uri: ""
+  services:
+    tenant-url: ""
