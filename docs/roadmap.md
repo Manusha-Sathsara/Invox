@@ -20,15 +20,20 @@ Invox follows a 6-phase consolidation, security-hardening, UI redesign, and clou
 
 ---
 
-## Phase 2: Complete Domain Microservices & Tests (Next 🔜)
-- Configure dedicated per-service PostgreSQL schemas (`tenant`, `customer`, `product`, `invoice`, `payment`, `notification`) with Flyway `V1__init.sql` (`ddl-auto: validate`).
-- Merge `user-service` into `tenant-service` (`8081`) with Option A DB-backed workspaces, `X-Workspace-Token` minting, invitations, RBAC lifecycle, ownership transfer, and `tenant.audit_logs`.
-- Upgrade and wire `customer-service` (`8082`), `product-service` (`8083`), `invoice-service` (`8084`), `payment-service` (`8085`), and `notification-pdf-service` (`8086`) with `@TenantId`, `@Version`, atomic gap-free invoice numbering, `Idempotency-Key` protection, and PostgreSQL `SKIP LOCKED` OpenPDF + SMTP outbox queues.
-- Generate OpenAPI 3 specs (`springdoc-openapi`) and write unit + cross-tenant isolation & concurrency tests.
+## Phase 2: Complete Domain Microservices & Tests (Complete ✅)
+- All 7 Maven modules registered in `services/pom.xml` (`invox-common-security` + all 6 domain services `8081`–`8086`), Java 21 LTS, Spring Boot `3.4.5`, OpenAPI 3 (`springdoc-openapi` enabled in `local-dev` only), Actuator probes, and `ddl-auto: validate`.
+- Dedicated per-service PostgreSQL schemas (`tenant`, `customer`, `product`, `invoice`, `payment`, `notification`) with Flyway `V1__init.sql` and non-nil `tenant_id` defense-in-depth (`DualTokenAuthFilter.parseTenantId()` + DB `CHECK` constraints).
+- `tenant-service` (`8081`): Option A DB-backed workspaces, RS256 `X-Workspace-Token` minting & `/.well-known/jwks.json`, `SELECT ... FOR UPDATE` last-Owner invariant, TOCTOU-refreshed invitations, ownership transfer, currency lock, and `tenant.audit_logs`.
+- `customer-service` (`8082`) & `product-service` (`8083`): Hibernate 6 `@TenantId`, `@Version`, soft archive/restore, escaped search / `JpaSpecificationExecutor` filtering, and unique per-tenant SKU.
+- `invoice-service` (`8084`): atomic gap-free numbering (`ON CONFLICT DO NOTHING` + `UPDATE ... RETURNING`), server-side `BigDecimal` math, single-currency workspace guard, idempotent `record-payment`, best-effort post-commit currency-lock, and `30d`/`6m`/`12m` analytics.
+- `payment-service` (`8085`): length-prefixed SHA-256 `Idempotency-Key` protection, `PENDING_SYNC` state machine with terminal `APPLIED`/`FAILED` guards, retryable `401`/`403`/`408`/`429`, and dual-token + correlation ID forwarding.
+- `notification-pdf-service` (`8086`): PostgreSQL `SKIP LOCKED` `PdfJobQueue` & `EmailOutboxQueue`, snapshot decoupling, `maxPerTenant = 2` iterative fairness, `locked_by` worker fencing, expired-artifact `READY -> PENDING` recovery, `ChronoUnit.MICROS` truncation, backoff + jitter + DLQ, `ETag` `304`, full OpenPDF 2.0.3 renderer, `PdfStoragePort`, and Mailpit-safe SMTP defaults.
+- Reconciled `.env.example`, updated `reset-environment.ps1` (6-schema truncate preserving `flyway_schema_history`, plus `-DropSchemas`), updated `docs/architecture-overview.md` & `docs/troubleshooting.md`, and added [scalability-and-concurrency.md](scalability-and-concurrency.md).
+- Verified offline via `.\mvnw.cmd clean verify` across all 7 modules (unit, RBAC, cross-tenant isolation, and concurrency tests).
 
 ---
 
-## Phase 3: Asgardeo Free + WSO2 APIM 4.7.0 Integration (Pending ⏳)
+## Phase 3: Asgardeo Free + WSO2 APIM 4.7.0 Integration (Next 🔜)
 - Fix `@asgardeo/react` configuration (`clientId` prop, `https://api.asgardeo.io/t/invox`, presentation scopes `openid`, `profile`, `email`).
 - Lock down WSO2 APIM 4.7.0 `deployment.toml` CORS (exact SPA origins, no `*`), configure Asgardeo JWKS/Key Manager integration, and publish Invox OpenAPI definitions.
 - Verify live end-to-end OIDC PKCE → WSO2 APIM `X-JWT-Assertion` → `X-Workspace-Token` → downstream multi-tenant isolation.

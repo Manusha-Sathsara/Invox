@@ -21,6 +21,12 @@
 
     <modules>
         <module>invox-common-security</module>
+        <module>tenant-service</module>
+        <module>customer-service</module>
+        <module>product-service</module>
+        <module>invoice-service</module>
+        <module>payment-service</module>
+        <module>notification-pdf-service</module>
     </modules>
 
     <properties>

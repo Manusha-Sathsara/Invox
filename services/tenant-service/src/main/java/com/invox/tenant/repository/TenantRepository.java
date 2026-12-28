@@ -1,18 +1,22 @@
 package com.invox.tenant.repository;
 
 import com.invox.tenant.entity.Tenant;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-@Repository
 public interface TenantRepository extends JpaRepository<Tenant, UUID> {
-    Optional<Tenant> findBySubdomainIgnoreCase(String subdomain);
-    Optional<Tenant> findByAsgardeoOrgId(String asgardeoOrgId);
-    List<Tenant> findByAdminEmailIgnoreCase(String adminEmail);
-    boolean existsBySubdomainIgnoreCase(String subdomain);
-    boolean existsByAdminEmailIgnoreCase(String adminEmail);
+
+    Optional<Tenant> findBySlug(String slug);
+
+    boolean existsBySlug(String slug);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM Tenant t WHERE t.id = :id")
+    Optional<Tenant> findByIdForUpdate(@Param("id") UUID id);
 }

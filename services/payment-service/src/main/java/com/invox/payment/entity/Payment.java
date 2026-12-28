@@ -1,55 +1,112 @@
 package com.invox.payment.entity;
 
-import jakarta.persistence.*;
-import lombok.*;
-import org.hibernate.annotations.CreationTimestamp;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.hibernate.annotations.TenantId;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
-@Table(name = "payments", indexes = {
-        @Index(name = "idx_payment_tenant", columnList = "tenant_id"),
-        @Index(name = "idx_payment_invoice", columnList = "invoice_id")
-})
+@Table(name = "payments", schema = "payment")
 @Getter
-@Setter
 @NoArgsConstructor
-@AllArgsConstructor
-@Builder
 public class Payment {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(name = "tenant_id", nullable = false)
-    private String tenantId;
+    // Populated and filtered automatically by Hibernate 6 from TenantContext; no setter exposed.
+    @TenantId
+    @Column(name = "tenant_id", nullable = false, updatable = false)
+    private UUID tenantId;
 
-    @Column(name = "invoice_id", nullable = false)
+    @Setter
+    @Column(name = "invoice_id", nullable = false, updatable = false)
     private UUID invoiceId;
 
-    @Column(nullable = false, precision = 12, scale = 2)
+    @Setter
+    @Column(name = "idempotency_key", nullable = false, length = 128, updatable = false)
+    private String idempotencyKey;
+
+    @Setter
+    @Column(name = "request_hash", nullable = false, length = 64, updatable = false)
+    private String requestHash;
+
+    @Setter
+    @Column(name = "amount", nullable = false, precision = 14, scale = 2, updatable = false)
     private BigDecimal amount;
 
-    @Builder.Default
-    private String currency = "USD";
+    @Setter
+    @Enumerated(EnumType.STRING)
+    @Column(name = "method", nullable = false, length = 32, updatable = false)
+    private PaymentMethod method;
 
-    @Builder.Default
-    private String paymentMethod = "CREDIT_CARD";
+    @Setter
+    @Column(name = "reference", length = 128, updatable = false)
+    private String reference;
 
-    private String transactionRef;
+    @Setter
+    @Column(name = "payment_date", nullable = false, updatable = false)
+    private LocalDate paymentDate;
 
-    @Builder.Default
-    private String status = "SUCCESS";
-
+    @Setter
+    @Column(name = "notes", length = 1000, updatable = false)
     private String notes;
 
-    @Builder.Default
-    private LocalDateTime paidAt = LocalDateTime.now();
+    @Setter
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 24)
+    private PaymentStatus status;
 
-    @CreationTimestamp
-    @Column(name = "created_at", updatable = false)
-    private LocalDateTime createdAt;
+    @Setter
+    @Column(name = "sync_attempts", nullable = false)
+    private int syncAttempts;
+
+    @Setter
+    @Column(name = "last_sync_error", length = 500)
+    private String lastSyncError;
+
+    @Setter
+    @Column(name = "created_by_sub", nullable = false, length = 128, updatable = false)
+    private String createdBySub;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    @PrePersist
+    void onCreate() {
+        Instant now = Instant.now();
+        if (this.createdAt == null) {
+            this.createdAt = now;
+        }
+        this.updatedAt = now;
+    }
+
+    @PreUpdate
+    void onUpdate() {
+        this.updatedAt = Instant.now();
+    }
 }

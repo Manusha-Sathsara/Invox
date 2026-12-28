@@ -2,9 +2,9 @@ package com.invox.invoice.entity;
 
 public enum InvoiceStatus {
     DRAFT,
-    ISSUED,
-    PARTIALLY_PAID,
+    SENT,
+    PARTIAL,
     PAID,
     OVERDUE,
-    CANCELLED
+    VOID
 }

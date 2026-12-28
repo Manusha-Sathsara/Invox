@@ -2,13 +2,14 @@ package com.invox.customer_service.service;
 
 import com.invox.customer_service.dto.CustomerRequestDTO;
 import com.invox.customer_service.dto.CustomerResponseDTO;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
-import java.util.List;
 import java.util.UUID;
 
 public interface CustomerService {
 
-    List<CustomerResponseDTO> getAllCustomers(String search, Boolean activeOnly);
+    Page<CustomerResponseDTO> getCustomers(String q, Boolean active, Pageable pageable);
 
     CustomerResponseDTO getCustomerById(UUID id);
 
@@ -16,5 +17,9 @@ public interface CustomerService {
 
     CustomerResponseDTO updateCustomer(UUID id, CustomerRequestDTO request);
 
-    void deleteCustomer(UUID id, boolean hardDelete);
+    CustomerResponseDTO archiveCustomer(UUID id);
+
+    CustomerResponseDTO restoreCustomer(UUID id);
+
+    void deleteCustomer(UUID id);
 }

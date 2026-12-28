@@ -66,6 +66,7 @@ public final class RsaJwtVerifier {
 
     private final String tokenName;
     private final String expectedIssuer;
+    private final String expectedAudience;
     private final String headerName;
     private final long clockSkewSeconds;
     private final RSAPublicKey staticPublicKey;
@@ -101,6 +102,7 @@ public final class RsaJwtVerifier {
 
         this.tokenName = tokenName;
         this.expectedIssuer = source.getIssuer();
+        this.expectedAudience = hasText(source.getExpectedAudience()) ? source.getExpectedAudience().trim() : null;
         this.headerName = source.getHeaderName();
         this.clockSkewSeconds = clockSkewSeconds;
 
@@ -157,6 +159,13 @@ public final class RsaJwtVerifier {
         String issuer = claims.getIssuer();
         if (!expectedIssuer.equals(issuer)) {
             throw new JwtVerificationException("Issuer mismatch for " + tokenName);
+        }
+
+        if (expectedAudience != null) {
+            List<String> audiences = claims.getAudience();
+            if (audiences == null || !audiences.contains(expectedAudience)) {
+                throw new JwtVerificationException("Token audience is invalid");
+            }
         }
 
         Instant now = Instant.now();
@@ -341,7 +350,7 @@ public final class RsaJwtVerifier {
             JwksSnapshot current = this.snapshot;
             long nowNanos = System.nanoTime();
             if (current == null || current.isExpired(nowNanos, cacheTtlNanos)) {
-                current = refreshForCacheMiss(nowNanos);
+                current = refreshForCacheMiss(nowNanos, kid);
                 if (current == null || current.isExpired(System.nanoTime(), cacheTtlNanos)) {
                     throw new JwtVerificationException("JWKS cache unavailable or expired for " + tokenName);
                 }
@@ -365,7 +374,7 @@ public final class RsaJwtVerifier {
             return current.allKeys();
         }
 
-        private synchronized JwksSnapshot refreshForCacheMiss(long requestNanos) {
+        private synchronized JwksSnapshot refreshForCacheMiss(long requestNanos, String kid) {
             JwksSnapshot current = this.snapshot;
             if (current != null && !current.isExpired(requestNanos, cacheTtlNanos)) {
                 return current;
@@ -373,7 +382,18 @@ public final class RsaJwtVerifier {
             if (hasFailure && (requestNanos - lastFailureNanos) < minRefreshIntervalNanos) {
                 throw new JwtVerificationException("JWKS endpoint in failure cooldown for " + tokenName);
             }
-            return fetchAndStore(requestNanos);
+            JwksSnapshot fetched = fetchAndStore(requestNanos);
+            // If a fresh cold-start/post-TTL fetch already lacks kid, start the unknown-kid cooldown immediately.
+            if (hasText(kid) && isMissingKid(fetched, kid)) {
+                hasForcedRefreshAttempt = true;
+                lastForcedRefreshAttemptNanos = fetched.fetchedAtNanos();
+            }
+            return fetched;
+        }
+
+        private static boolean isMissingKid(JwksSnapshot snapshot, String kid) {
+            List<RSAPublicKey> matching = snapshot.keysByKid().get(kid);
+            return matching == null || matching.isEmpty();
         }
 
         private synchronized JwksSnapshot refreshForUnknownKid(JwksSnapshot observed) {

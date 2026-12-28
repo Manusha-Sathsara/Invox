@@ -3,13 +3,16 @@ package com.invox.security;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.Filter;
+import org.hibernate.context.spi.CurrentTenantIdentifierResolver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 import org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration;
 import org.springframework.boot.context.annotation.ImportCandidates;
 import org.springframework.boot.test.context.FilteredClassLoader;
@@ -23,7 +26,11 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.ExceptionTranslationFilter;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
@@ -36,11 +43,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.security.KeyPair;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -65,6 +75,7 @@ class InvoxSecurityAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(
                     WebMvcAutoConfiguration.class,
                     SecurityAutoConfiguration.class,
+                    UserDetailsServiceAutoConfiguration.class,
                     InvoxSecurityAutoConfiguration.class
             ))
             .withUserConfiguration(TestEndpointConfiguration.class);
@@ -103,15 +114,13 @@ class InvoxSecurityAutoConfigurationTest {
             MockMvc mockMvc = buildMockMvc(context);
 
             // Authorized ACCOUNTANT request succeeds and propagates correlation ID.
-            MvcResult okResult = mockMvc.perform(get("/api/v1/invoices/issue")
+            mockMvc.perform(get("/api/v1/invoices/issue")
                             .header(CorrelationIdFilter.HEADER, "corr-ok-123")
                             .header(APIM_HEADER, accountantApim)
                             .header(WORKSPACE_HEADER, accountantWorkspace))
                     .andExpect(status().isOk())
                     .andExpect(header().string(CorrelationIdFilter.HEADER, "corr-ok-123"))
-                    .andExpect(jsonPath("$.tenantId").value(tenantId.toString()))
-                    .andReturn();
-            assertThat(okResult.getResponse().getContentAsString()).contains(tenantId.toString());
+                    .andExpect(jsonPath("$.tenantId").value(tenantId.toString()));
 
             // VIEWER lacks invoices:issue authority -> 403 ProblemDetail with correlationId.
             MvcResult viewerDenied = mockMvc.perform(get("/api/v1/invoices/issue")
@@ -217,15 +226,17 @@ class InvoxSecurityAutoConfigurationTest {
             // Must NOT be exposed as a standalone servlet Filter bean outside SecurityFilterChain.
             assertThat(context.getBeansOfType(DualTokenAuthFilter.class)).isEmpty();
 
-            Map<String, FilterRegistrationBean> registrations =
-                    context.getBeansOfType(FilterRegistrationBean.class);
+            List<FilterRegistrationBean<?>> registrations =
+                    Arrays.stream(context.getBeanNamesForType(FilterRegistrationBean.class))
+                            .<FilterRegistrationBean<?>>map(name -> (FilterRegistrationBean<?>) context.getBean(name))
+                            .toList();
 
-            long dualTokenRegistrations = registrations.values().stream()
+            long dualTokenRegistrations = registrations.stream()
                     .filter(reg -> reg.getFilter() instanceof DualTokenAuthFilter)
                     .count();
             assertThat(dualTokenRegistrations).isZero();
 
-            List<FilterRegistrationBean> correlationRegistrations = registrations.values().stream()
+            List<FilterRegistrationBean<?>> correlationRegistrations = registrations.stream()
                     .filter(reg -> reg.getFilter() instanceof CorrelationIdFilter)
                     .toList();
             assertThat(correlationRegistrations).hasSize(1);
@@ -277,6 +288,7 @@ class InvoxSecurityAutoConfigurationTest {
                 .withConfiguration(AutoConfigurations.of(
                         WebMvcAutoConfiguration.class,
                         SecurityAutoConfiguration.class,
+                        UserDetailsServiceAutoConfiguration.class,
                         InvoxSecurityAutoConfiguration.class
                 ))
                 .withClassLoader(new FilteredClassLoader("org.hibernate", "org.springframework.orm"))
@@ -291,9 +303,84 @@ class InvoxSecurityAutoConfigurationTest {
                     assertThat(context).hasSingleBean(SecurityFilterChain.class);
                     assertThat(context).hasSingleBean(CorrelationIdFilter.class);
                     assertThat(context).hasSingleBean(GlobalProblemDetailAdvice.class);
+                    assertThat(context).doesNotHaveBean(UserDetailsService.class);
                     assertThat(context.containsBean("tenantIdentifierResolver")).isFalse();
+                    assertThat(context.containsBean("invoxTenantIdentifierHibernatePropertiesCustomizer")).isFalse();
                     assertThat(context.containsBean("optimisticLockingProblemDetailAdvice")).isFalse();
                 });
+    }
+
+    @Test
+    void hibernatePropertiesCustomizerBindsTenantIdentifierResolverAndRespectsOverride() {
+        withValidKeys().run(context -> {
+            assertThat(context).hasNotFailed();
+            TenantIdentifierResolverImpl resolver = context.getBean(TenantIdentifierResolverImpl.class);
+            assertThat(resolver.isReady()).isTrue();
+            assertThatThrownBy(resolver::resolveCurrentTenantIdentifier)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("TenantContext not set");
+            HibernatePropertiesCustomizer customizer = context.getBean(HibernatePropertiesCustomizer.class);
+
+            Map<String, Object> defaultProps = new HashMap<>();
+            customizer.customize(defaultProps);
+            assertThat(defaultProps).containsEntry("hibernate.tenant_identifier_resolver", resolver);
+
+            Map<String, Object> overriddenProps = new HashMap<>();
+            Object explicitOverride = "com.example.CustomTenantIdentifierResolver";
+            overriddenProps.put("hibernate.tenant_identifier_resolver", explicitOverride);
+            customizer.customize(overriddenProps);
+            assertThat(overriddenProps).containsEntry("hibernate.tenant_identifier_resolver", explicitOverride);
+        });
+    }
+
+    @Test
+    void hibernatePropertiesCustomizerBindsCustomTenantIdentifierResolverBean() {
+        withValidKeys()
+                .withUserConfiguration(CustomTenantResolverConfiguration.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(TenantIdentifierResolverImpl.class);
+                    CurrentTenantIdentifierResolver<?> customResolver =
+                            context.getBean(CurrentTenantIdentifierResolver.class);
+                    HibernatePropertiesCustomizer customizer =
+                            context.getBean(HibernatePropertiesCustomizer.class);
+
+                    Map<String, Object> props = new HashMap<>();
+                    customizer.customize(props);
+                    assertThat(props).containsEntry("hibernate.tenant_identifier_resolver", customResolver);
+                });
+    }
+
+    @Test
+    void suppressesDefaultInMemoryUserDetailsServiceWithFailClosedAuthenticationManager() {
+        withValidKeys().run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(UserDetailsService.class);
+            assertThat(context).hasSingleBean(AuthenticationManager.class);
+
+            AuthenticationManager manager = context.getBean(AuthenticationManager.class);
+            assertThatThrownBy(() -> manager.authenticate(
+                    new UsernamePasswordAuthenticationToken("user", "password")
+            )).isInstanceOf(AuthenticationServiceException.class);
+        });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class CustomTenantResolverConfiguration {
+        @Bean
+        CurrentTenantIdentifierResolver<UUID> customTenantIdentifierResolver() {
+            return new CurrentTenantIdentifierResolver<>() {
+                @Override
+                public UUID resolveCurrentTenantIdentifier() {
+                    return UUID.randomUUID();
+                }
+
+                @Override
+                public boolean validateExistingCurrentSessions() {
+                    return true;
+                }
+            };
+        }
     }
 
     private WebApplicationContextRunner withValidKeys() {

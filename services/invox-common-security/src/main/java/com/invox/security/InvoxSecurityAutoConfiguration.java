@@ -4,20 +4,30 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationManagerResolver;
+import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
@@ -26,7 +36,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  * correlation ID propagation, RFC 7807 ProblemDetail error responses, and optional
  * Hibernate multi-tenant identifier resolution and Spring ORM optimistic-lock handling.
  */
-@AutoConfiguration(before = SecurityAutoConfiguration.class)
+@AutoConfiguration(before = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnClass({SecurityFilterChain.class, HttpSecurity.class})
 @EnableConfigurationProperties(InvoxSecurityProperties.class)
@@ -60,6 +70,21 @@ public class InvoxSecurityAutoConfiguration {
                 new FilterRegistrationBean<>(correlationIdFilter);
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
         return registration;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean({
+            AuthenticationManager.class,
+            AuthenticationProvider.class,
+            UserDetailsService.class,
+            AuthenticationManagerResolver.class
+    })
+    public AuthenticationManager invoxAuthenticationManager() {
+        return authentication -> {
+            throw new AuthenticationServiceException(
+                    "Interactive authentication is disabled; use Invox dual-token headers"
+            );
+        };
     }
 
     @Bean
@@ -139,7 +164,40 @@ public class InvoxSecurityAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean(type = "org.hibernate.context.spi.CurrentTenantIdentifierResolver")
         TenantIdentifierResolverImpl tenantIdentifierResolver() {
-            return new TenantIdentifierResolverImpl();
+            return new TenantIdentifierResolverImpl(false);
+        }
+
+        @Bean
+        @ConditionalOnBean(TenantIdentifierResolverImpl.class)
+        ApplicationListener<ContextRefreshedEvent> invoxTenantResolverReadyListener(
+                TenantIdentifierResolverImpl resolver,
+                ApplicationContext applicationContext
+        ) {
+            return event -> {
+                if (event.getApplicationContext() == applicationContext) {
+                    resolver.markReady();
+                }
+            };
+        }
+
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnClass(name = "org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer")
+        static class HibernatePropertiesCustomizerConfiguration {
+
+            private static final String TENANT_IDENTIFIER_RESOLVER_PROPERTY =
+                    "hibernate.tenant_identifier_resolver";
+
+            @Bean
+            @ConditionalOnMissingBean(name = "invoxTenantIdentifierHibernatePropertiesCustomizer")
+            org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer
+            invoxTenantIdentifierHibernatePropertiesCustomizer(
+                    org.hibernate.context.spi.CurrentTenantIdentifierResolver<?> tenantIdentifierResolver
+            ) {
+                return hibernateProperties -> hibernateProperties.putIfAbsent(
+                        TENANT_IDENTIFIER_RESOLVER_PROPERTY,
+                        tenantIdentifierResolver
+                );
+            }
         }
     }
 }

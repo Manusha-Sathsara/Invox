@@ -1,0 +1,25 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:tenant_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: tenant
+  flyway:
+    enabled: true
+    schemas: tenant
+    default-schema: tenant
+    create-schemas: true
+
+invox:
+  mail:
+    enabled: false
+  frontend-url: http://localhost:5173
+  workspace-token:
+    generate-ephemeral-key: true

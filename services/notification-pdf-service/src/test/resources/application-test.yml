@@ -1,0 +1,55 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:notification_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: notification
+  flyway:
+    enabled: true
+    schemas: notification
+    default-schema: notification
+    create-schemas: true
+
+invox:
+  security:
+    workspace-token:
+      jwks-uri: ""
+  services:
+    invoice-url: http://invoice-service.test
+    invoice-connect-timeout-ms: 1000
+    invoice-read-timeout-ms: 2000
+  pdf:
+    scheduling-enabled: false
+    worker-concurrency: 2
+    max-per-tenant: 2
+    batch-size: 4
+    lease-seconds: 60
+    base-backoff-seconds: 5
+    max-backoff-seconds: 60
+    max-attempts: 3
+  mail:
+    enabled: false
+    scheduling-enabled: false
+    worker-concurrency: 2
+    max-per-tenant: 2
+    batch-size: 4
+    lease-seconds: 60
+    base-backoff-seconds: 5
+    max-backoff-seconds: 60
+    max-attempts: 3
+
+management:
+  health:
+    mail:
+      enabled: false

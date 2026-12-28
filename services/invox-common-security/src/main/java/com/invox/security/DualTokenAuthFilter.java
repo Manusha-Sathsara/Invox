@@ -36,6 +36,7 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(DualTokenAuthFilter.class);
     private static final String WSO2_EMAIL_CLAIM = "http://wso2.org/claims/emailaddress";
+    private static final UUID NIL_TENANT_ID = new UUID(0L, 0L);
 
     private final RsaJwtVerifier apimVerifier;
     private final RsaJwtVerifier workspaceVerifier;
@@ -261,6 +262,10 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
         // Reject Java UUID.fromString non-canonical short segments (e.g. "1-1-1-1-1").
         if (!tenantId.toString().equalsIgnoreCase(rawTenantId)) {
             throw new IllegalArgumentException("Non-canonical tenant_id claim");
+        }
+        // Reject the nil UUID sentinel reserved strictly for non-root Hibernate bootstrap.
+        if (NIL_TENANT_ID.equals(tenantId)) {
+            throw new IllegalArgumentException("Nil tenant_id claim is not allowed");
         }
         return tenantId;
     }

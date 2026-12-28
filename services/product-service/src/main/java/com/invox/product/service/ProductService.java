@@ -3,118 +3,183 @@ package com.invox.product.service;
 import com.invox.product.dto.ProductRequest;
 import com.invox.product.dto.ProductResponse;
 import com.invox.product.entity.Product;
-import com.invox.product.multitenancy.TenantContext;
+import com.invox.product.exception.DuplicateSkuException;
+import com.invox.product.exception.ResourceNotFoundException;
 import com.invox.product.repository.ProductRepository;
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class ProductService {
 
+    private static final String DEFAULT_UNIT = "unit";
+    private static final BigDecimal DEFAULT_TAX_RATE = new BigDecimal("0.00");
+
     private final ProductRepository productRepository;
 
     @Transactional(readOnly = true)
-    public List<ProductResponse> getAllProducts() {
-        String tenantId = getEffectiveTenantId();
-        log.debug("Fetching all products for tenant: {}", tenantId);
-        return productRepository.findByTenantIdOrderByCreatedAtDesc(tenantId)
-                .stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
+    public Page<ProductResponse> getProducts(String q, Boolean active, Pageable pageable) {
+        Specification<Product> spec = buildSearchSpecification(q, active);
+        return productRepository.findAll(spec, pageable).map(ProductResponse::from);
     }
 
     @Transactional(readOnly = true)
     public ProductResponse getProductById(UUID id) {
-        String tenantId = getEffectiveTenantId();
-        Product product = productRepository.findByIdAndTenantId(id, tenantId)
-                .orElseThrow(() -> new RuntimeException("Product not found with ID: " + id));
-        return mapToResponse(product);
+        return ProductResponse.from(findProductOrThrow(id));
     }
 
     @Transactional
     public ProductResponse createProduct(ProductRequest request) {
-        String tenantId = getEffectiveTenantId();
-        log.info("Creating product '{}' for tenant '{}'", request.getName(), tenantId);
+        String normalizedSku = normalizeSku(request.getSku());
+        if (normalizedSku != null && productRepository.existsBySku(normalizedSku)) {
+            throw new DuplicateSkuException(normalizedSku);
+        }
 
-        Product product = Product.builder()
-                .tenantId(tenantId)
-                .name(request.getName().trim())
-                .description(request.getDescription())
-                .sku(request.getSku() != null ? request.getSku().trim().toUpperCase() : null)
-                .unitPrice(request.getUnitPrice())
-                .currency(request.getCurrency() != null ? request.getCurrency() : "USD")
-                .taxRate(request.getTaxRate() != null ? request.getTaxRate() : BigDecimal.ZERO)
-                .unitOfMeasure(request.getUnitOfMeasure() != null ? request.getUnitOfMeasure() : "UNIT")
-                .active(true)
-                .build();
+        Product product = new Product();
+        product.setSku(normalizedSku);
+        product.setName(request.getName().trim());
+        product.setDescription(trimToNull(request.getDescription()));
+        product.setUnitPrice(scale2(request.getUnitPrice()));
+        product.setUnit(defaultIfBlank(request.getUnit(), DEFAULT_UNIT));
+        product.setTaxRate(scale2(request.getTaxRate() != null ? request.getTaxRate() : DEFAULT_TAX_RATE));
+        product.setActive(request.getActive() == null || request.getActive());
 
-        Product saved = productRepository.save(product);
-        return mapToResponse(saved);
+        Product saved = productRepository.saveAndFlush(product);
+        log.info("Created product id={} for tenant={}", saved.getId(), saved.getTenantId());
+        return ProductResponse.from(saved);
     }
 
     @Transactional
     public ProductResponse updateProduct(UUID id, ProductRequest request) {
-        String tenantId = getEffectiveTenantId();
-        Product product = productRepository.findByIdAndTenantId(id, tenantId)
-                .orElseThrow(() -> new RuntimeException("Product not found with ID: " + id));
+        Product product = findProductOrThrow(id);
+        if (request.getVersion() != null && !request.getVersion().equals(product.getVersion())) {
+            throw new ObjectOptimisticLockingFailureException(Product.class, id);
+        }
+
+        if (request.getSku() != null) {
+            String normalizedSku = normalizeSku(request.getSku());
+            if (normalizedSku != null
+                    && !normalizedSku.equals(product.getSku())
+                    && productRepository.existsBySkuAndIdNot(normalizedSku, id)) {
+                throw new DuplicateSkuException(normalizedSku);
+            }
+            product.setSku(normalizedSku);
+        }
 
         product.setName(request.getName().trim());
-        product.setDescription(request.getDescription());
-        if (request.getSku() != null) {
-            product.setSku(request.getSku().trim().toUpperCase());
-        }
-        product.setUnitPrice(request.getUnitPrice());
-        if (request.getCurrency() != null) {
-            product.setCurrency(request.getCurrency());
+        product.setDescription(trimToNull(request.getDescription()));
+        product.setUnitPrice(scale2(request.getUnitPrice()));
+        if (request.getUnit() != null) {
+            product.setUnit(defaultIfBlank(request.getUnit(), DEFAULT_UNIT));
         }
         if (request.getTaxRate() != null) {
-            product.setTaxRate(request.getTaxRate());
+            product.setTaxRate(scale2(request.getTaxRate()));
         }
-        if (request.getUnitOfMeasure() != null) {
-            product.setUnitOfMeasure(request.getUnitOfMeasure());
+        if (request.getActive() != null) {
+            product.setActive(request.getActive());
         }
 
-        Product updated = productRepository.save(product);
-        return mapToResponse(updated);
+        Product updated = productRepository.saveAndFlush(product);
+        log.info("Updated product id={} for tenant={} version={}", updated.getId(), updated.getTenantId(), updated.getVersion());
+        return ProductResponse.from(updated);
+    }
+
+    @Transactional
+    public ProductResponse archiveProduct(UUID id) {
+        Product product = findProductOrThrow(id);
+        if (product.isActive()) {
+            product.setActive(false);
+            product = productRepository.saveAndFlush(product);
+            log.info("Archived product id={} for tenant={}", product.getId(), product.getTenantId());
+        }
+        return ProductResponse.from(product);
+    }
+
+    @Transactional
+    public ProductResponse restoreProduct(UUID id) {
+        Product product = findProductOrThrow(id);
+        if (!product.isActive()) {
+            product.setActive(true);
+            product = productRepository.saveAndFlush(product);
+            log.info("Restored product id={} for tenant={}", product.getId(), product.getTenantId());
+        }
+        return ProductResponse.from(product);
     }
 
     @Transactional
     public void deleteProduct(UUID id) {
-        String tenantId = getEffectiveTenantId();
-        Product product = productRepository.findByIdAndTenantId(id, tenantId)
-                .orElseThrow(() -> new RuntimeException("Product not found with ID: " + id));
-        productRepository.delete(product);
-        log.info("Deleted product with ID: {} for tenant: {}", id, tenantId);
+        archiveProduct(id);
     }
 
-    private String getEffectiveTenantId() {
-        String tenantId = TenantContext.getTenantId();
-        return (tenantId != null && !tenantId.isBlank()) ? tenantId : "default-tenant";
+    private Product findProductOrThrow(UUID id) {
+        return productRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found with ID: " + id));
     }
 
-    private ProductResponse mapToResponse(Product product) {
-        return ProductResponse.builder()
-                .id(product.getId())
-                .tenantId(product.getTenantId())
-                .name(product.getName())
-                .description(product.getDescription())
-                .sku(product.getSku())
-                .unitPrice(product.getUnitPrice())
-                .currency(product.getCurrency())
-                .taxRate(product.getTaxRate())
-                .unitOfMeasure(product.getUnitOfMeasure())
-                .active(product.getActive())
-                .createdAt(product.getCreatedAt())
-                .updatedAt(product.getUpdatedAt())
-                .build();
+    private static Specification<Product> buildSearchSpecification(String q, Boolean active) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (active != null) {
+                predicates.add(cb.equal(root.get("active"), active));
+            }
+            String pattern = toLikePattern(q);
+            if (pattern != null) {
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("name")), pattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(root.get("sku"), "")), pattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(root.get("description"), "")), pattern, '\\')
+                ));
+            }
+            return predicates.isEmpty() ? cb.conjunction() : cb.and(predicates.toArray(Predicate[]::new));
+        };
+    }
+
+    private static String normalizeSku(String sku) {
+        String trimmed = trimToNull(sku);
+        return trimmed != null ? trimmed.toUpperCase(Locale.ROOT) : null;
+    }
+
+    private static String defaultIfBlank(String value, String fallback) {
+        String trimmed = trimToNull(value);
+        return trimmed != null ? trimmed : fallback;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static BigDecimal scale2(BigDecimal value) {
+        return value.setScale(2, RoundingMode.UNNECESSARY);
+    }
+
+    private static String toLikePattern(String q) {
+        if (q == null || q.isBlank()) {
+            return null;
+        }
+        String escaped = q.trim().toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 }

@@ -1,520 +1,716 @@
 package com.invox.tenant.service;
 
-import com.invox.tenant.asgardeo.AsgardeoClient;
-import com.invox.tenant.asgardeo.dto.AsgardeoOrgResponse;
-import com.invox.tenant.dto.*;
+import com.invox.security.InvoxPermission;
+import com.invox.security.InvoxPrincipal;
+import com.invox.security.TenantContext;
+import com.invox.security.WorkspaceRole;
+import com.invox.tenant.dto.AuditLogResponse;
+import com.invox.tenant.dto.ChangeRoleRequest;
+import com.invox.tenant.dto.ContextTokenResponse;
+import com.invox.tenant.dto.CreateWorkspaceRequest;
+import com.invox.tenant.dto.MemberResponse;
+import com.invox.tenant.dto.MyWorkspaceResponse;
+import com.invox.tenant.dto.OwnershipTransferResponse;
+import com.invox.tenant.dto.SlugAvailabilityResponse;
+import com.invox.tenant.dto.TransferOwnershipRequest;
+import com.invox.tenant.dto.UpdateWorkspaceRequest;
+import com.invox.tenant.dto.WorkspaceResponse;
+import com.invox.tenant.entity.AuditAction;
+import com.invox.tenant.entity.Membership;
+import com.invox.tenant.entity.MembershipStatus;
 import com.invox.tenant.entity.Tenant;
 import com.invox.tenant.entity.TenantStatus;
-import com.invox.tenant.entity.TenantUser;
-import com.invox.tenant.entity.UserRole;
-import com.invox.tenant.multitenancy.TenantContext;
+import com.invox.tenant.exception.TenantApiException;
+import com.invox.tenant.repository.MembershipRepository;
 import com.invox.tenant.repository.TenantRepository;
-import com.invox.tenant.repository.TenantUserRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import com.invox.tenant.security.WorkspaceTokenService;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Currency;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-@Slf4j
 @Service
-@RequiredArgsConstructor
 public class TenantService {
 
+    private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9-]{3,64}$");
+    private static final Set<String> RESERVED_SLUGS = Set.of(
+            "current", "invitations", "my-workspaces", "check-slug", "admin", "api", "system", "well-known"
+    );
+
     private final TenantRepository tenantRepository;
-    private final TenantUserRepository tenantUserRepository;
-    private final AsgardeoClient asgardeoClient;
-    private final EmailService emailService;
+    private final MembershipRepository membershipRepository;
+    private final WorkspaceTokenService workspaceTokenService;
+    private final AuditLogService auditLogService;
 
-    /**
-     * Self-service Tenant registration flow (B2B Organization creation)
-     */
+    public TenantService(
+            TenantRepository tenantRepository,
+            MembershipRepository membershipRepository,
+            WorkspaceTokenService workspaceTokenService,
+            AuditLogService auditLogService
+    ) {
+        this.tenantRepository = tenantRepository;
+        this.membershipRepository = membershipRepository;
+        this.workspaceTokenService = workspaceTokenService;
+        this.auditLogService = auditLogService;
+    }
+
     @Transactional
-    public TenantResponse registerTenant(TenantRegisterRequest request) {
-        String cleanSubdomain = request.getSubdomain().toLowerCase().trim();
-
-        if (tenantRepository.existsBySubdomainIgnoreCase(cleanSubdomain)) {
-            throw new IllegalArgumentException("Subdomain '" + cleanSubdomain + "' is already in use.");
+    public WorkspaceResponse createWorkspace(InvoxPrincipal principal, CreateWorkspaceRequest request) {
+        String email = requireEmail(principal);
+        String slug = normalizeSlug(request.slug());
+        if (!SLUG_PATTERN.matcher(slug).matches()) {
+            throw new TenantApiException(HttpStatus.BAD_REQUEST, "Slug must be 3-64 lowercase alphanumeric or hyphen characters");
+        }
+        if (RESERVED_SLUGS.contains(slug)) {
+            throw new TenantApiException(HttpStatus.BAD_REQUEST, "Slug '" + slug + "' is reserved");
+        }
+        if (tenantRepository.existsBySlug(slug)) {
+            throw new TenantApiException(HttpStatus.CONFLICT, "Workspace slug '" + slug + "' is already taken");
         }
 
-        log.info("Starting B2B tenant registration for company: '{}' ({})", request.getCompanyName(), cleanSubdomain);
+        String currency = normalizeCurrency(request.currency() != null ? request.currency() : "USD");
 
-        // 1. Provision Sub-Organization in Asgardeo
-        AsgardeoOrgResponse orgResponse = asgardeoClient.createSubOrganization(
-                request.getCompanyName(),
-                cleanSubdomain
-        );
-
-        String asgardeoOrgId = orgResponse.getId();
-        log.info("Asgardeo Sub-Organization created successfully with Org ID: {}", asgardeoOrgId);
-
-        // 2. Share SPA application with this new sub-organization
-        asgardeoClient.shareAppWithSubOrg(asgardeoOrgId);
-
-        // 3. Obtain sub-org scoped M2M token (via organization_switch grant)
-        String subToken = asgardeoClient.getSubOrgToken(asgardeoOrgId);
-
-        // 4. Provision Administrator in Asgardeo Sub-Organization via SCIM 2.0
-        if (request.getAdminPassword() == null || request.getAdminPassword().isBlank()) {
-            throw new IllegalArgumentException("Admin password is required");
-        }
-        String adminPassword = request.getAdminPassword();
-
-        String asgardeoUserId = asgardeoClient.createAdminUserInSubOrg(
-                asgardeoOrgId,
-                request.getAdminEmail(),
-                request.getAdminFirstName(),
-                request.getAdminLastName(),
-                adminPassword,
-                subToken
-        );
-
-        // 5. Assign Administrator role inside Asgardeo Sub-Organization
-        asgardeoClient.assignAdminRoleInSubOrg(asgardeoOrgId, asgardeoUserId, subToken);
-
-        // 6. Save Tenant entity in PostgreSQL
-        Tenant tenant = Tenant.builder()
-                .companyName(request.getCompanyName())
-                .subdomain(cleanSubdomain)
-                .asgardeoOrgId(asgardeoOrgId)
-                .asgardeoOrgHandle(cleanSubdomain)
-                .status(TenantStatus.ACTIVE)
-                .adminEmail(request.getAdminEmail())
-                .plan("FREE_TIER")
-                .build();
-
+        Tenant tenant = new Tenant();
+        tenant.setName(request.name().trim());
+        tenant.setSlug(slug);
+        tenant.setStatus(TenantStatus.ACTIVE);
+        tenant.setCurrency(currency);
+        tenant.setHasIssuedInvoice(false);
+        tenant.setDefaultTaxRate(request.defaultTaxRate() != null ? request.defaultTaxRate() : new BigDecimal("0.00"));
+        tenant.setInvoicePrefix(hasText(request.invoicePrefix()) ? request.invoicePrefix().trim() : "INV");
+        tenant.setPaymentTermsDays(request.paymentTermsDays() != null ? request.paymentTermsDays() : 30);
+        tenant.setTaxId(trimToNull(request.taxId()));
+        tenant.setAddress(trimToNull(request.address()));
+        tenant.setLogoUrl(trimToNull(request.logoUrl()));
+        tenant.setBankInstructions(trimToNull(request.bankInstructions()));
         tenant = tenantRepository.save(tenant);
 
-        // 7. Save Admin user record
-        TenantUser adminUser = TenantUser.builder()
-                .tenant(tenant)
-                .email(request.getAdminEmail())
-                .firstName(request.getAdminFirstName())
-                .lastName(request.getAdminLastName())
-                .asgardeoUserId(asgardeoUserId)
-                .role(UserRole.ADMINISTRATOR)
-                .active(true)
-                .build();
+        Membership owner = new Membership();
+        owner.setTenantId(tenant.getId());
+        owner.setUserSub(principal.sub());
+        owner.setEmail(email);
+        owner.setRole(WorkspaceRole.OWNER);
+        owner.setStatus(MembershipStatus.ACTIVE);
+        owner.setMembershipVer(1L);
+        membershipRepository.save(owner);
 
-        tenantUserRepository.save(adminUser);
-
-        // 8. Send live Workspace Activation Email directly to Admin's Inbox
-        emailService.sendWorkspaceActivationEmail(
-                request.getAdminEmail(),
-                request.getAdminFirstName(),
-                request.getCompanyName(),
-                cleanSubdomain
+        auditLogService.record(
+                tenant.getId(),
+                principal.sub(),
+                email,
+                AuditAction.WORKSPACE_CREATED,
+                "TENANT",
+                tenant.getId().toString(),
+                null,
+                snapshotTenant(tenant)
         );
 
-        log.info("Tenant '{}' registered successfully with ID {}", tenant.getCompanyName(), tenant.getId());
-
-        String loginUrl = String.format("http://localhost:5173/login?org=%s", cleanSubdomain);
-
-        return TenantResponse.builder()
-                .id(tenant.getId())
-                .companyName(tenant.getCompanyName())
-                .subdomain(tenant.getSubdomain())
-                .asgardeoOrgId(tenant.getAsgardeoOrgId())
-                .asgardeoOrgHandle(tenant.getAsgardeoOrgHandle())
-                .status(tenant.getStatus())
-                .plan(tenant.getPlan())
-                .adminEmail(tenant.getAdminEmail())
-                .loginUrl(loginUrl)
-                .createdAt(tenant.getCreatedAt())
-                .build();
-    }
-
-    /**
-     * Invites an employee/user to the current tenant's sub-organization
-     */
-    @Transactional
-    public TenantUserDto inviteEmployee(UserInviteRequest request) {
-        Tenant tenant = resolveCurrentTenant();
-
-        if (tenantUserRepository.existsByTenantAndEmailIgnoreCase(tenant, request.getEmail())) {
-            throw new IllegalArgumentException("User with email '" + request.getEmail() + "' is already part of this organization.");
-        }
-
-        // 1. Send invite / provision user in Asgardeo Sub-Organization
-        try {
-            asgardeoClient.inviteEmployeeToSubOrg(
-                    tenant.getAsgardeoOrgId(),
-                    request.getEmail().trim().toLowerCase(),
-                    request.getRole().name()
-            );
-        } catch (Exception e) {
-            log.warn("Asgardeo invitation notification: {}", e.getMessage());
-        }
-
-        // 2. Save in database
-        TenantUser user = TenantUser.builder()
-                .tenant(tenant)
-                .email(request.getEmail())
-                .firstName(request.getFirstName())
-                .lastName(request.getLastName())
-                .role(request.getRole())
-                .active(true)
-                .build();
-
-        user = tenantUserRepository.save(user);
-
-        // 3. Send live Team Invitation Email directly to Invitee's Inbox
-        emailService.sendTeamInvitationEmail(
-                request.getEmail(),
-                request.getFirstName(),
-                tenant.getCompanyName(),
-                tenant.getSubdomain(),
-                request.getRole().name()
-        );
-
-        return toUserDto(user);
-    }
-
-    /**
-     * Gets all users belonging to the current tenant
-     */
-    @Transactional(readOnly = true)
-    public List<TenantUserDto> getTenantUsers() {
-        Tenant tenant = resolveCurrentTenant();
-        return tenantUserRepository.findByTenant(tenant)
-                .stream()
-                .map(this::toUserDto)
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * Gets profile details of the current tenant
-     */
-    @Transactional(readOnly = true)
-    public TenantResponse getCurrentTenant() {
-        Tenant tenant = resolveCurrentTenant();
-        return TenantResponse.builder()
-                .id(tenant.getId())
-                .companyName(tenant.getCompanyName())
-                .subdomain(tenant.getSubdomain())
-                .asgardeoOrgId(tenant.getAsgardeoOrgId())
-                .asgardeoOrgHandle(tenant.getAsgardeoOrgHandle())
-                .status(tenant.getStatus())
-                .plan(tenant.getPlan())
-                .adminEmail(tenant.getAdminEmail())
-                .createdAt(tenant.getCreatedAt())
-                .build();
-    }
-
-    /**
-     * Public helper to list tenants for local testbed
-     */
-    @Transactional(readOnly = true)
-    public List<TenantResponse> getAllTenants() {
-        return tenantRepository.findAll().stream()
-                .map(t -> TenantResponse.builder()
-                        .id(t.getId())
-                        .companyName(t.getCompanyName())
-                        .subdomain(t.getSubdomain())
-                        .asgardeoOrgId(t.getAsgardeoOrgId())
-                        .asgardeoOrgHandle(t.getAsgardeoOrgHandle())
-                        .status(t.getStatus())
-                        .plan(t.getPlan())
-                        .adminEmail(t.getAdminEmail())
-                        .createdAt(t.getCreatedAt())
-                        .build())
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * Updates user role and profile details in the current tenant
-     */
-    @Transactional
-    public TenantUserDto updateUser(java.util.UUID userId, UserUpdateRequest request) {
-        Tenant tenant = resolveCurrentTenant();
-        TenantUser user = tenantUserRepository.findByIdAndTenant(userId, tenant)
-                .orElseThrow(() -> new IllegalArgumentException("User not found in this organization: " + userId));
-
-        if (request.getFirstName() != null) {
-            user.setFirstName(request.getFirstName());
-        }
-        if (request.getLastName() != null) {
-            user.setLastName(request.getLastName());
-        }
-        if (request.getRole() != null) {
-            user.setRole(request.getRole());
-        }
-        if (request.getActive() != null) {
-            user.setActive(request.getActive());
-        }
-
-        user = tenantUserRepository.save(user);
-        log.info("Updated user '{}' in tenant '{}'", user.getEmail(), tenant.getCompanyName());
-        return toUserDto(user);
-    }
-
-    /**
-     * Toggles active / suspended status of an organization user
-     */
-    @Transactional
-    public TenantUserDto toggleUserStatus(java.util.UUID userId, boolean active) {
-        Tenant tenant = resolveCurrentTenant();
-        TenantUser user = tenantUserRepository.findByIdAndTenant(userId, tenant)
-                .orElseThrow(() -> new IllegalArgumentException("User not found in this organization: " + userId));
-
-        user.setActive(active);
-        user = tenantUserRepository.save(user);
-        log.info("Toggled user '{}' active status to {} in tenant '{}'", user.getEmail(), active, tenant.getCompanyName());
-        return toUserDto(user);
-    }
-
-    /**
-     * Removes an employee from the current tenant organization
-     */
-    @Transactional
-    public void removeUser(java.util.UUID userId) {
-        Tenant tenant = resolveCurrentTenant();
-        TenantUser user = tenantUserRepository.findByIdAndTenant(userId, tenant)
-                .orElseThrow(() -> new IllegalArgumentException("User not found in this organization: " + userId));
-
-        tenantUserRepository.delete(user);
-        log.info("Removed user '{}' from tenant '{}'", user.getEmail(), tenant.getCompanyName());
-    }
-
-    /**
-     * Public helper to resolve tenant by subdomain or orgId
-     */
-    @Transactional(readOnly = true)
-    public TenantResponse getTenantBySubdomain(String subdomain) {
-        Tenant tenant = tenantRepository.findBySubdomainIgnoreCase(subdomain.trim())
-                .orElseThrow(() -> new IllegalArgumentException("Tenant organization not found for subdomain: " + subdomain));
-
-        return TenantResponse.builder()
-                .id(tenant.getId())
-                .companyName(tenant.getCompanyName())
-                .subdomain(tenant.getSubdomain())
-                .asgardeoOrgId(tenant.getAsgardeoOrgId())
-                .asgardeoOrgHandle(tenant.getAsgardeoOrgHandle())
-                .status(tenant.getStatus())
-                .plan(tenant.getPlan())
-                .adminEmail(tenant.getAdminEmail())
-                .createdAt(tenant.getCreatedAt())
-                .build();
-    }
-
-    /**
-     * Deletes a tenant from Asgardeo and Database
-     */
-    @Transactional
-    public void deleteTenant(java.util.UUID tenantId) {
-        tenantRepository.findById(tenantId).ifPresent(t -> {
-            asgardeoClient.deleteSubOrganization(t.getAsgardeoOrgId());
-            tenantUserRepository.deleteAll(tenantUserRepository.findByTenant(t));
-            tenantRepository.delete(t);
-            log.info("Deleted tenant '{}' (Org: {})", t.getCompanyName(), t.getAsgardeoOrgId());
-        });
+        return WorkspaceResponse.from(tenant);
     }
 
     @Transactional(readOnly = true)
-    public List<TenantResponse> getTenantsForUser(String email) {
-        if (email == null || email.isBlank()) {
+    public List<MyWorkspaceResponse> listMyWorkspaces(InvoxPrincipal principal) {
+        List<Membership> memberships = membershipRepository.findActiveMembershipsForUser(principal.sub());
+        if (memberships.isEmpty()) {
             return List.of();
         }
-        String cleanEmail = email.trim().toLowerCase();
+        List<UUID> tenantIds = memberships.stream().map(Membership::getTenantId).toList();
+        Map<UUID, Tenant> tenantsById = tenantRepository.findAllById(tenantIds).stream()
+                .collect(Collectors.toMap(Tenant::getId, Function.identity()));
 
-        List<Tenant> adminTenants = tenantRepository.findAll().stream()
-                .filter(t -> t != null && t.getAdminEmail() != null && t.getAdminEmail().equalsIgnoreCase(cleanEmail))
-                .toList();
-
-        List<Tenant> memberTenants = tenantUserRepository.findAll().stream()
-                .filter(u -> u != null && u.getEmail() != null && u.getEmail().equalsIgnoreCase(cleanEmail))
-                .map(TenantUser::getTenant)
-                .filter(java.util.Objects::nonNull)
-                .toList();
-
-        var combined = java.util.stream.Stream.concat(adminTenants.stream(), memberTenants.stream())
-                .collect(java.util.stream.Collectors.toMap(
-                        Tenant::getId,
-                        t -> t,
-                        (existing, replacement) -> existing
-                ))
-                .values();
-
-        return combined.stream()
-                .map(this::toResponse)
-                .toList();
+        List<MyWorkspaceResponse> result = new ArrayList<>(memberships.size());
+        for (Membership membership : memberships) {
+            Tenant tenant = tenantsById.get(membership.getTenantId());
+            if (tenant == null || tenant.getStatus() == TenantStatus.DELETED) {
+                continue;
+            }
+            result.add(new MyWorkspaceResponse(
+                    tenant.getId(),
+                    tenant.getSlug(),
+                    tenant.getName(),
+                    tenant.getStatus(),
+                    tenant.getCurrency(),
+                    tenant.isHasIssuedInvoice(),
+                    membership.getRole(),
+                    membership.getStatus(),
+                    membership.getMembershipVer()
+            ));
+        }
+        return result;
     }
 
     @Transactional(readOnly = true)
-    public TenantUserDto resolveUserProfile(String email, String tenantSlug) {
-        if (email == null || email.isBlank()) {
-            throw new IllegalArgumentException("Email is required");
-        }
-        String cleanEmail = email.trim().toLowerCase();
-
-        // 1. If tenantSlug is provided, attempt to resolve specific tenant first
-        Tenant targetTenant = null;
-        if (tenantSlug != null && !tenantSlug.isBlank()) {
-            String cleanSlug = tenantSlug.trim();
-            targetTenant = tenantRepository.findBySubdomainIgnoreCase(cleanSlug)
-                    .or(() -> tenantRepository.findByAsgardeoOrgId(cleanSlug))
-                    .orElse(null);
-
-            if (targetTenant != null) {
-                var userInTenant = tenantUserRepository.findByTenantAndEmailIgnoreCase(targetTenant, cleanEmail);
-                if (userInTenant.isPresent()) {
-                    return toUserDto(userInTenant.get());
-                }
-            }
-        }
-
-        // 2. Query all TenantUser records matching the email
-        List<TenantUser> users = tenantUserRepository.findByEmailIgnoreCase(cleanEmail);
-        if (!users.isEmpty()) {
-            if (targetTenant != null) {
-                for (TenantUser u : users) {
-                    if (u.getTenant() != null && u.getTenant().getId().equals(targetTenant.getId())) {
-                        return toUserDto(u);
-                    }
-                }
-            }
-            // Prefer ADMINISTRATOR role, or first active user
-            TenantUser selected = users.stream()
-                    .filter(u -> u.getRole() == UserRole.ADMINISTRATOR)
-                    .findFirst()
-                    .orElseGet(() -> users.stream().filter(TenantUser::isActive).findFirst().orElse(users.get(0)));
-            return toUserDto(selected);
-        }
-
-        // 3. Query all Tenant records where user is the registered admin
-        List<Tenant> adminTenants = tenantRepository.findByAdminEmailIgnoreCase(cleanEmail);
-        if (!adminTenants.isEmpty()) {
-            Tenant t = null;
-            if (targetTenant != null) {
-                for (Tenant at : adminTenants) {
-                    if (at.getId().equals(targetTenant.getId())) {
-                        t = at;
-                        break;
-                    }
-                }
-            }
-            if (t == null) {
-                t = adminTenants.get(0);
-            }
-            return TenantUserDto.builder()
-                    .id(t.getId())
-                    .email(cleanEmail)
-                    .firstName(t.getCompanyName().split(" ")[0])
-                    .lastName("Admin")
-                    .role(UserRole.ADMINISTRATOR)
-                    .active(true)
-                    .createdAt(t.getCreatedAt())
-                    .build();
-        }
-
-        // 4. Fallback: Synthesize an Admin profile
-        String namePart = cleanEmail.split("@")[0].replace(".", " ").replace("_", " ");
-        String[] parts = namePart.split(" ");
-        String first = parts.length > 0 ? parts[0] : "Admin";
-        String last = parts.length > 1 ? parts[1] : "";
-        return TenantUserDto.builder()
-                .id(java.util.UUID.randomUUID())
-                .email(cleanEmail)
-                .firstName(first.substring(0, 1).toUpperCase() + (first.length() > 1 ? first.substring(1) : ""))
-                .lastName(last.isEmpty() ? "" : last.substring(0, 1).toUpperCase() + (last.length() > 1 ? last.substring(1) : ""))
-                .role(UserRole.ADMINISTRATOR)
-                .active(true)
-                .createdAt(java.time.LocalDateTime.now())
-                .build();
+    public SlugAvailabilityResponse checkSlug(String rawSlug) {
+        String slug = normalizeSlug(rawSlug);
+        boolean available = SLUG_PATTERN.matcher(slug).matches()
+                && !RESERVED_SLUGS.contains(slug)
+                && !tenantRepository.existsBySlug(slug);
+        return new SlugAvailabilityResponse(slug, available);
     }
 
-    private TenantResponse toResponse(Tenant tenant) {
-        return TenantResponse.builder()
-                .id(tenant.getId())
-                .companyName(tenant.getCompanyName())
-                .subdomain(tenant.getSubdomain())
-                .asgardeoOrgId(tenant.getAsgardeoOrgId())
-                .asgardeoOrgHandle(tenant.getAsgardeoOrgHandle())
-                .status(tenant.getStatus())
-                .plan(tenant.getPlan())
-                .adminEmail(tenant.getAdminEmail())
-                .createdAt(tenant.getCreatedAt())
-                .build();
+    @Transactional(readOnly = true)
+    public ContextTokenResponse issueContextToken(InvoxPrincipal principal, String rawSlug) {
+        String slug = normalizeSlug(rawSlug);
+        Tenant tenant = tenantRepository.findBySlug(slug)
+                .filter(t -> t.getStatus() == TenantStatus.ACTIVE)
+                .orElseThrow(() -> new TenantApiException(HttpStatus.FORBIDDEN, "Access to workspace denied"));
+
+        Membership membership = membershipRepository.findByTenantIdAndUserSub(tenant.getId(), principal.sub())
+                .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)
+                .orElseThrow(() -> new TenantApiException(HttpStatus.FORBIDDEN, "User is not an active member of this workspace"));
+
+        WorkspaceTokenService.IssuedWorkspaceToken issued = workspaceTokenService.mint(
+                principal.sub(),
+                hasText(principal.email()) ? principal.email() : membership.getEmail(),
+                tenant.getId(),
+                membership.getRole(),
+                membership.getMembershipVer()
+        );
+
+        return new ContextTokenResponse(
+                issued.token(),
+                issued.expiresIn(),
+                tenant.getId(),
+                tenant.getSlug(),
+                tenant.getName(),
+                tenant.getCurrency(),
+                membership.getRole(),
+                membership.getMembershipVer()
+        );
     }
 
-    public boolean isSubdomainAvailable(String subdomain) {
-        return !tenantRepository.existsBySubdomainIgnoreCase(subdomain.trim());
+    @Transactional(readOnly = true)
+    public WorkspaceResponse getCurrentWorkspace(InvoxPrincipal principal) {
+        UUID tenantId = requireTenantId();
+        Tenant tenant = requireActiveTenant(tenantId);
+        requireActiveMemberWithPermission(tenantId, principal.sub(), InvoxPermission.MEMBERS_READ);
+        return WorkspaceResponse.from(tenant);
     }
 
-    private Tenant resolveCurrentTenant() {
-        String orgId = TenantContext.getOrgId();
-        if (orgId != null && !orgId.isBlank()) {
-            String cleanOrgId = orgId.trim();
-            // 1. Try by Subdomain
-            var tenantBySubdomain = tenantRepository.findBySubdomainIgnoreCase(cleanOrgId);
-            if (tenantBySubdomain.isPresent()) {
-                return tenantBySubdomain.get();
-            }
+    @Transactional
+    public WorkspaceResponse updateCurrentWorkspace(InvoxPrincipal principal, UpdateWorkspaceRequest request) {
+        UUID tenantId = requireTenantId();
+        Tenant tenant = requireActiveTenantForUpdate(tenantId);
+        Membership actor = requireActiveMember(tenantId, principal.sub());
+        if (actor.getRole() != WorkspaceRole.OWNER && actor.getRole() != WorkspaceRole.ADMIN) {
+            throw new TenantApiException(HttpStatus.FORBIDDEN, "Insufficient role to update workspace settings");
+        }
 
-            // 2. Try by Asgardeo Org ID
-            var tenantByOrgId = tenantRepository.findByAsgardeoOrgId(cleanOrgId);
-            if (tenantByOrgId.isPresent()) {
-                return tenantByOrgId.get();
-            }
+        Map<String, Object> before = snapshotTenant(tenant);
 
-            // 3. Try by Database UUID
-            try {
-                var tenantById = tenantRepository.findById(java.util.UUID.fromString(cleanOrgId));
-                if (tenantById.isPresent()) {
-                    return tenantById.get();
+        if (request.currency() != null) {
+            String requestedCurrency = normalizeCurrency(request.currency());
+            if (!requestedCurrency.equals(tenant.getCurrency())) {
+                if (tenant.isHasIssuedInvoice()) {
+                    throw new TenantApiException(
+                            HttpStatus.CONFLICT,
+                            "Workspace currency cannot be changed after an invoice has been issued"
+                    );
                 }
-            } catch (Exception ignored) {}
-
-            // 4. Try by Company Name or Handle
-            var allTenants = tenantRepository.findAll();
-            for (Tenant t : allTenants) {
-                if (cleanOrgId.equalsIgnoreCase(t.getCompanyName()) ||
-                    cleanOrgId.equalsIgnoreCase(t.getAsgardeoOrgHandle()) ||
-                    cleanOrgId.equalsIgnoreCase(t.getSubdomain())) {
-                    return t;
-                }
+                tenant.setCurrency(requestedCurrency);
             }
         }
 
-        // Fallback 1: Try resolving by authenticated user's email
-        String userEmail = TenantContext.getUserEmail();
-        if (userEmail != null && !userEmail.isBlank()) {
-            List<TenantUser> tenantUsers = tenantUserRepository.findByEmailIgnoreCase(userEmail.trim());
-            if (!tenantUsers.isEmpty()) {
-                return tenantUsers.get(0).getTenant();
-            }
-
-            List<Tenant> adminTenants = tenantRepository.findByAdminEmailIgnoreCase(userEmail.trim());
-            if (!adminTenants.isEmpty()) {
-                return adminTenants.get(0);
-            }
+        tenant.setName(request.name().trim());
+        if (request.defaultTaxRate() != null) {
+            tenant.setDefaultTaxRate(request.defaultTaxRate());
         }
-
-        // Fallback 2: Default to Horizon Global or first registered tenant
-        var defaultTenant = tenantRepository.findBySubdomainIgnoreCase("horizon");
-        if (defaultTenant.isPresent()) {
-            return defaultTenant.get();
+        if (hasText(request.invoicePrefix())) {
+            tenant.setInvoicePrefix(request.invoicePrefix().trim());
         }
-
-        var anyTenants = tenantRepository.findAll();
-        if (!anyTenants.isEmpty()) {
-            return anyTenants.get(0);
+        if (request.paymentTermsDays() != null) {
+            tenant.setPaymentTermsDays(request.paymentTermsDays());
         }
+        tenant.setTaxId(trimToNull(request.taxId()));
+        tenant.setAddress(trimToNull(request.address()));
+        tenant.setLogoUrl(trimToNull(request.logoUrl()));
+        tenant.setBankInstructions(trimToNull(request.bankInstructions()));
+        tenant = tenantRepository.saveAndFlush(tenant);
 
-        throw new IllegalStateException("No active tenant workspace found in system.");
+        auditLogService.record(
+                tenant.getId(),
+                principal.sub(),
+                principal.email(),
+                AuditAction.WORKSPACE_UPDATED,
+                "TENANT",
+                tenant.getId().toString(),
+                before,
+                snapshotTenant(tenant)
+        );
+        return WorkspaceResponse.from(tenant);
     }
 
-    private TenantUserDto toUserDto(TenantUser user) {
-        return TenantUserDto.builder()
-                .id(user.getId())
-                .email(user.getEmail())
-                .firstName(user.getFirstName())
-                .lastName(user.getLastName())
-                .role(user.getRole())
-                .active(user.isActive())
-                .createdAt(user.getCreatedAt())
-                .build();
+    @Transactional
+    public void deleteCurrentWorkspace(InvoxPrincipal principal) {
+        UUID tenantId = requireTenantId();
+        Tenant tenant = requireNonDeletedTenantForUpdate(tenantId);
+        Membership actor = requireActiveMember(tenantId, principal.sub());
+        if (actor.getRole() != WorkspaceRole.OWNER) {
+            throw new TenantApiException(HttpStatus.FORBIDDEN, "Only the workspace OWNER can delete this workspace");
+        }
+
+        Map<String, Object> before = snapshotTenant(tenant);
+        tenant.setStatus(TenantStatus.DELETED);
+        tenant = tenantRepository.save(tenant);
+
+        auditLogService.record(
+                tenant.getId(),
+                principal.sub(),
+                principal.email(),
+                AuditAction.WORKSPACE_DELETED,
+                "TENANT",
+                tenant.getId().toString(),
+                before,
+                snapshotTenant(tenant)
+        );
+    }
+
+    @Transactional
+    public WorkspaceResponse lockCurrency(InvoxPrincipal principal) {
+        UUID tenantId = requireTenantId();
+        Tenant tenant = requireActiveTenantForUpdate(tenantId);
+        requireActiveMemberWithPermission(tenantId, principal.sub(), InvoxPermission.INVOICES_ISSUE);
+        if (!tenant.isHasIssuedInvoice()) {
+            Map<String, Object> before = snapshotTenant(tenant);
+            tenant.setHasIssuedInvoice(true);
+            tenant = tenantRepository.saveAndFlush(tenant);
+            auditLogService.record(
+                    tenant.getId(),
+                    principal.sub(),
+                    principal.email(),
+                    AuditAction.CURRENCY_LOCKED,
+                    "TENANT",
+                    tenant.getId().toString(),
+                    before,
+                    snapshotTenant(tenant)
+            );
+        }
+        return WorkspaceResponse.from(tenant);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<MemberResponse> listMembers(
+            InvoxPrincipal principal,
+            WorkspaceRole role,
+            MembershipStatus status,
+            String queryText,
+            Pageable pageable
+    ) {
+        UUID tenantId = requireTenantId();
+        requireActiveTenant(tenantId);
+        requireActiveMemberWithPermission(tenantId, principal.sub(), InvoxPermission.MEMBERS_READ);
+        Specification<Membership> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("tenantId"), tenantId));
+            if (role != null) {
+                predicates.add(cb.equal(root.get("role"), role));
+            }
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (hasText(queryText)) {
+                String pattern = "%" + queryText.trim().toLowerCase(Locale.ROOT) + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("email")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("displayName"), "")), pattern)
+                ));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+        return membershipRepository.findAll(spec, pageable).map(MemberResponse::from);
+    }
+
+    @Transactional
+    public MemberResponse changeMemberRole(InvoxPrincipal principal, UUID membershipId, ChangeRoleRequest request) {
+        if (request.role() == WorkspaceRole.OWNER) {
+            throw new TenantApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "Cannot assign OWNER role directly; use ownership transfer instead"
+            );
+        }
+
+        UUID tenantId = requireTenantId();
+        requireActiveTenantForUpdate(tenantId);
+        Membership actor = requireManagerMember(tenantId, principal.sub());
+        Membership target = requireMemberInTenant(membershipId, tenantId);
+
+        assertCanManageTarget(actor, target);
+        if (target.getStatus() == MembershipStatus.REMOVED) {
+            throw new TenantApiException(HttpStatus.CONFLICT, "Cannot change role of a removed member");
+        }
+        if (target.getRole() == request.role()) {
+            return MemberResponse.from(target);
+        }
+        if (target.getRole() == WorkspaceRole.OWNER && target.getStatus() == MembershipStatus.ACTIVE) {
+            assertNotLastActiveOwner(tenantId, "Cannot demote the last active OWNER");
+        }
+
+        Map<String, Object> before = snapshotMember(target);
+        target.setRole(request.role());
+        target.incrementVersion();
+        target = membershipRepository.save(target);
+
+        auditLogService.record(
+                tenantId,
+                principal.sub(),
+                principal.email(),
+                AuditAction.MEMBER_ROLE_CHANGED,
+                "MEMBERSHIP",
+                target.getId().toString(),
+                before,
+                snapshotMember(target)
+        );
+        return MemberResponse.from(target);
+    }
+
+    @Transactional
+    public MemberResponse suspendMember(InvoxPrincipal principal, UUID membershipId) {
+        UUID tenantId = requireTenantId();
+        requireActiveTenantForUpdate(tenantId);
+        Membership actor = requireManagerMember(tenantId, principal.sub());
+        Membership target = requireMemberInTenant(membershipId, tenantId);
+
+        assertCanManageTarget(actor, target);
+        if (target.getStatus() == MembershipStatus.REMOVED) {
+            throw new TenantApiException(HttpStatus.CONFLICT, "Cannot suspend a removed member");
+        }
+        if (target.getStatus() == MembershipStatus.SUSPENDED) {
+            return MemberResponse.from(target);
+        }
+        if (target.getRole() == WorkspaceRole.OWNER && target.getStatus() == MembershipStatus.ACTIVE) {
+            assertNotLastActiveOwner(tenantId, "Cannot suspend the last active OWNER");
+        }
+
+        Map<String, Object> before = snapshotMember(target);
+        target.setStatus(MembershipStatus.SUSPENDED);
+        target.incrementVersion();
+        target = membershipRepository.save(target);
+
+        auditLogService.record(
+                tenantId,
+                principal.sub(),
+                principal.email(),
+                AuditAction.MEMBER_SUSPENDED,
+                "MEMBERSHIP",
+                target.getId().toString(),
+                before,
+                snapshotMember(target)
+        );
+        return MemberResponse.from(target);
+    }
+
+    @Transactional
+    public MemberResponse reactivateMember(InvoxPrincipal principal, UUID membershipId) {
+        UUID tenantId = requireTenantId();
+        requireActiveTenantForUpdate(tenantId);
+        Membership actor = requireManagerMember(tenantId, principal.sub());
+        Membership target = requireMemberInTenant(membershipId, tenantId);
+
+        assertCanManageTarget(actor, target);
+        if (target.getStatus() == MembershipStatus.REMOVED) {
+            throw new TenantApiException(HttpStatus.CONFLICT, "Removed members must be re-invited to rejoin");
+        }
+        if (target.getStatus() == MembershipStatus.ACTIVE) {
+            return MemberResponse.from(target);
+        }
+
+        Map<String, Object> before = snapshotMember(target);
+        target.setStatus(MembershipStatus.ACTIVE);
+        target.incrementVersion();
+        target = membershipRepository.save(target);
+
+        auditLogService.record(
+                tenantId,
+                principal.sub(),
+                principal.email(),
+                AuditAction.MEMBER_REACTIVATED,
+                "MEMBERSHIP",
+                target.getId().toString(),
+                before,
+                snapshotMember(target)
+        );
+        return MemberResponse.from(target);
+    }
+
+    @Transactional
+    public void removeMember(InvoxPrincipal principal, UUID membershipId) {
+        UUID tenantId = requireTenantId();
+        requireActiveTenantForUpdate(tenantId);
+        Membership actor = requireManagerMember(tenantId, principal.sub());
+        Membership target = requireMemberInTenant(membershipId, tenantId);
+
+        assertCanManageTarget(actor, target);
+        if (target.getStatus() == MembershipStatus.REMOVED) {
+            return;
+        }
+        if (target.getRole() == WorkspaceRole.OWNER && target.getStatus() == MembershipStatus.ACTIVE) {
+            assertNotLastActiveOwner(tenantId, "Cannot remove the last active OWNER");
+        }
+
+        Map<String, Object> before = snapshotMember(target);
+        target.setStatus(MembershipStatus.REMOVED);
+        target.incrementVersion();
+        target = membershipRepository.save(target);
+
+        auditLogService.record(
+                tenantId,
+                principal.sub(),
+                principal.email(),
+                AuditAction.MEMBER_REMOVED,
+                "MEMBERSHIP",
+                target.getId().toString(),
+                before,
+                snapshotMember(target)
+        );
+    }
+
+    @Transactional
+    public void leaveWorkspace(InvoxPrincipal principal) {
+        UUID tenantId = requireTenantId();
+        requireActiveTenantForUpdate(tenantId);
+        Membership self = membershipRepository.findByTenantIdAndUserSub(tenantId, principal.sub())
+                .orElseThrow(() -> new TenantApiException(HttpStatus.NOT_FOUND, "Membership not found in this workspace"));
+
+        if (self.getStatus() == MembershipStatus.REMOVED) {
+            throw new TenantApiException(HttpStatus.CONFLICT, "You have already left this workspace");
+        }
+        if (self.getRole() == WorkspaceRole.OWNER && self.getStatus() == MembershipStatus.ACTIVE) {
+            assertNotLastActiveOwner(tenantId, "Last active OWNER cannot leave; transfer ownership first");
+        }
+
+        Map<String, Object> before = snapshotMember(self);
+        self.setStatus(MembershipStatus.REMOVED);
+        self.incrementVersion();
+        self = membershipRepository.save(self);
+
+        auditLogService.record(
+                tenantId,
+                principal.sub(),
+                principal.email(),
+                AuditAction.MEMBER_LEFT,
+                "MEMBERSHIP",
+                self.getId().toString(),
+                before,
+                snapshotMember(self)
+        );
+    }
+
+    @Transactional
+    public OwnershipTransferResponse transferOwnership(InvoxPrincipal principal, TransferOwnershipRequest request) {
+        UUID tenantId = requireTenantId();
+        requireActiveTenantForUpdate(tenantId);
+
+        Membership currentOwner = requireActiveMember(tenantId, principal.sub());
+        if (currentOwner.getRole() != WorkspaceRole.OWNER) {
+            throw new TenantApiException(HttpStatus.FORBIDDEN, "Only an active OWNER can transfer ownership");
+        }
+
+        Membership target = requireMemberInTenant(request.targetMembershipId(), tenantId);
+        if (target.getId().equals(currentOwner.getId())) {
+            throw new TenantApiException(HttpStatus.BAD_REQUEST, "Cannot transfer ownership to yourself");
+        }
+        if (target.getStatus() != MembershipStatus.ACTIVE) {
+            throw new TenantApiException(HttpStatus.CONFLICT, "Target member must be ACTIVE to receive ownership");
+        }
+
+        Map<String, Object> before = Map.of(
+                "previousOwner", snapshotMember(currentOwner),
+                "newOwner", snapshotMember(target)
+        );
+
+        currentOwner.setRole(WorkspaceRole.ADMIN);
+        currentOwner.incrementVersion();
+        target.setRole(WorkspaceRole.OWNER);
+        target.incrementVersion();
+
+        currentOwner = membershipRepository.save(currentOwner);
+        target = membershipRepository.save(target);
+
+        Map<String, Object> after = Map.of(
+                "previousOwner", snapshotMember(currentOwner),
+                "newOwner", snapshotMember(target)
+        );
+
+        auditLogService.record(
+                tenantId,
+                principal.sub(),
+                principal.email(),
+                AuditAction.OWNERSHIP_TRANSFERRED,
+                "TENANT",
+                tenantId.toString(),
+                before,
+                after
+        );
+
+        return new OwnershipTransferResponse(MemberResponse.from(currentOwner), MemberResponse.from(target));
+    }
+
+    @Transactional(readOnly = true)
+    public Page<AuditLogResponse> listAuditLogs(
+            InvoxPrincipal principal,
+            String action,
+            String actorSub,
+            Instant from,
+            Instant to,
+            Pageable pageable
+    ) {
+        UUID tenantId = requireTenantId();
+        requireActiveTenant(tenantId);
+        requireActiveMemberWithPermission(tenantId, principal.sub(), InvoxPermission.AUDIT_READ);
+        return auditLogService.findForTenant(tenantId, action, actorSub, from, to, pageable);
+    }
+
+    public UUID requireTenantId() {
+        UUID tenantId = TenantContext.getTenantId();
+        if (tenantId == null) {
+            throw new IllegalStateException("TenantContext tenantId is required");
+        }
+        return tenantId;
+    }
+
+    Tenant requireActiveTenant(UUID tenantId) {
+        Tenant tenant = tenantRepository.findById(tenantId)
+                .filter(t -> t.getStatus() != TenantStatus.DELETED)
+                .orElseThrow(() -> new TenantApiException(HttpStatus.NOT_FOUND, "Workspace not found"));
+        if (tenant.getStatus() != TenantStatus.ACTIVE) {
+            throw new TenantApiException(HttpStatus.CONFLICT, "Workspace is not active");
+        }
+        return tenant;
+    }
+
+    Tenant requireActiveTenantForUpdate(UUID tenantId) {
+        Tenant tenant = requireNonDeletedTenantForUpdate(tenantId);
+        if (tenant.getStatus() != TenantStatus.ACTIVE) {
+            throw new TenantApiException(HttpStatus.CONFLICT, "Workspace is not active");
+        }
+        return tenant;
+    }
+
+    Tenant requireNonDeletedTenantForUpdate(UUID tenantId) {
+        return tenantRepository.findByIdForUpdate(tenantId)
+                .filter(t -> t.getStatus() != TenantStatus.DELETED)
+                .orElseThrow(() -> new TenantApiException(HttpStatus.NOT_FOUND, "Workspace not found"));
+    }
+
+    Membership requireActiveMember(UUID tenantId, String userSub) {
+        return membershipRepository.findByTenantIdAndUserSub(tenantId, userSub)
+                .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)
+                .orElseThrow(() -> new TenantApiException(HttpStatus.FORBIDDEN, "Active workspace membership is required"));
+    }
+
+    Membership requireActiveMemberWithPermission(UUID tenantId, String userSub, InvoxPermission permission) {
+        Membership actor = requireActiveMember(tenantId, userSub);
+        if (!InvoxPermission.forRole(actor.getRole()).contains(permission)) {
+            throw new TenantApiException(HttpStatus.FORBIDDEN, "Insufficient role for this operation");
+        }
+        return actor;
+    }
+
+    Membership requireManagerMember(UUID tenantId, String userSub) {
+        Membership actor = requireActiveMember(tenantId, userSub);
+        if (actor.getRole() != WorkspaceRole.OWNER && actor.getRole() != WorkspaceRole.ADMIN) {
+            throw new TenantApiException(HttpStatus.FORBIDDEN, "Insufficient role to manage workspace members");
+        }
+        return actor;
+    }
+
+    private Membership requireMemberInTenant(UUID membershipId, UUID tenantId) {
+        return membershipRepository.findByIdAndTenantId(membershipId, tenantId)
+                .orElseThrow(() -> new TenantApiException(HttpStatus.NOT_FOUND, "Member not found in this workspace"));
+    }
+
+    private void assertCanManageTarget(Membership actor, Membership target) {
+        if (target.getRole() == WorkspaceRole.OWNER && actor.getRole() != WorkspaceRole.OWNER) {
+            throw new TenantApiException(HttpStatus.FORBIDDEN, "Only an OWNER can modify another OWNER");
+        }
+    }
+
+    private void assertNotLastActiveOwner(UUID tenantId, String message) {
+        long activeOwners = membershipRepository.countByTenantIdAndStatusAndRole(
+                tenantId,
+                MembershipStatus.ACTIVE,
+                WorkspaceRole.OWNER
+        );
+        if (activeOwners <= 1) {
+            throw new TenantApiException(HttpStatus.CONFLICT, message);
+        }
+    }
+
+    static Map<String, Object> snapshotTenant(Tenant tenant) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", tenant.getId());
+        map.put("name", tenant.getName());
+        map.put("slug", tenant.getSlug());
+        map.put("status", tenant.getStatus().name());
+        map.put("currency", tenant.getCurrency());
+        map.put("hasIssuedInvoice", tenant.isHasIssuedInvoice());
+        map.put("defaultTaxRate", tenant.getDefaultTaxRate());
+        map.put("invoicePrefix", tenant.getInvoicePrefix());
+        map.put("paymentTermsDays", tenant.getPaymentTermsDays());
+        map.put("taxId", tenant.getTaxId());
+        map.put("address", tenant.getAddress());
+        map.put("logoUrl", tenant.getLogoUrl());
+        map.put("bankInstructions", tenant.getBankInstructions());
+        return map;
+    }
+
+    static Map<String, Object> snapshotMember(Membership membership) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", membership.getId());
+        map.put("userSub", membership.getUserSub());
+        map.put("email", membership.getEmail());
+        map.put("role", membership.getRole().name());
+        map.put("status", membership.getStatus().name());
+        map.put("membershipVer", membership.getMembershipVer());
+        return map;
+    }
+
+    static String requireEmail(InvoxPrincipal principal) {
+        if (!hasText(principal.email())) {
+            throw new TenantApiException(HttpStatus.BAD_REQUEST, "Authenticated identity token must include an email claim");
+        }
+        return principal.email().trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static String normalizeSlug(String rawSlug) {
+        return rawSlug == null ? "" : rawSlug.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static String normalizeCurrency(String rawCurrency) {
+        String code = rawCurrency.trim().toUpperCase(Locale.ROOT);
+        try {
+            return Currency.getInstance(code).getCurrencyCode();
+        } catch (IllegalArgumentException ex) {
+            throw new TenantApiException(HttpStatus.BAD_REQUEST, "Invalid ISO-4217 currency code: " + rawCurrency);
+        }
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 }

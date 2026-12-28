@@ -4,17 +4,18 @@ import com.invox.customer_service.dto.CustomerRequestDTO;
 import com.invox.customer_service.dto.CustomerResponseDTO;
 import com.invox.customer_service.entity.Customer;
 import com.invox.customer_service.exception.ResourceNotFoundException;
-import com.invox.customer_service.multitenancy.TenantContext;
 import com.invox.customer_service.repository.CustomerRepository;
 import com.invox.customer_service.service.CustomerService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -25,142 +26,114 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<CustomerResponseDTO> getAllCustomers(String search, Boolean activeOnly) {
-        String tenantId = getEffectiveTenantId();
-        log.debug("Fetching customers for tenant: {}, search: {}, activeOnly: {}", tenantId, search, activeOnly);
-
-        List<Customer> customers;
-        if (search != null && !search.trim().isEmpty()) {
-            customers = customerRepository.searchCustomers(tenantId, search.trim());
-        } else if (activeOnly == null || Boolean.TRUE.equals(activeOnly)) {
-            customers = customerRepository.findByTenantIdAndActiveOrderByCreatedAtDesc(tenantId, true);
-        } else {
-            customers = customerRepository.findByTenantIdOrderByCreatedAtDesc(tenantId);
-        }
-
-        return customers.stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
+    public Page<CustomerResponseDTO> getCustomers(String q, Boolean active, Pageable pageable) {
+        String searchPattern = toLikePattern(q);
+        return customerRepository.search(searchPattern, active, pageable)
+                .map(CustomerResponseDTO::from);
     }
 
     @Override
     @Transactional(readOnly = true)
     public CustomerResponseDTO getCustomerById(UUID id) {
-        String tenantId = getEffectiveTenantId();
-        log.debug("Fetching customer with ID: {} for tenant: {}", id, tenantId);
-
-        Customer customer = customerRepository.findByIdAndTenantId(id, tenantId)
-                .orElseThrow(() -> new ResourceNotFoundException("Customer not found with ID: " + id));
-
-        return mapToResponse(customer);
+        return CustomerResponseDTO.from(findCustomerOrThrow(id));
     }
 
     @Override
     @Transactional
     public CustomerResponseDTO createCustomer(CustomerRequestDTO request) {
-        String tenantId = getEffectiveTenantId();
-        log.info("Creating customer '{}' ({}) for tenant '{}'", request.getName(), request.getEmail(), tenantId);
+        Customer customer = new Customer();
+        applyFields(customer, request);
+        customer.setActive(request.getActive() == null || request.getActive());
 
-        Customer customer = Customer.builder()
-                .tenantId(tenantId)
-                .name(request.getName().trim())
-                .email(request.getEmail().trim().toLowerCase())
-                .phone(request.getPhone() != null ? request.getPhone().trim() : null)
-                .country(request.getCountry() != null ? request.getCountry().trim() : null)
-                .addressLine1(request.getAddressLine1() != null ? request.getAddressLine1().trim() : null)
-                .addressLine2(request.getAddressLine2() != null ? request.getAddressLine2().trim() : null)
-                .city(request.getCity() != null ? request.getCity().trim() : null)
-                .state(request.getState() != null ? request.getState().trim() : null)
-                .postalCode(request.getPostalCode() != null ? request.getPostalCode().trim() : null)
-                .currency(request.getCurrency() != null && !request.getCurrency().isBlank() ? request.getCurrency().trim() : "USD")
-                .taxId(request.getTaxId() != null ? request.getTaxId().trim() : null)
-                .contactPerson(request.getContactPerson() != null ? request.getContactPerson().trim() : null)
-                .notes(request.getNotes())
-                .active(request.getActive() != null ? request.getActive() : true)
-                .build();
-
-        Customer saved = customerRepository.save(customer);
-        log.info("Created customer with ID: {} for tenant: {}", saved.getId(), tenantId);
-        return mapToResponse(saved);
+        Customer saved = customerRepository.saveAndFlush(customer);
+        log.info("Created customer id={} for tenant={}", saved.getId(), saved.getTenantId());
+        return CustomerResponseDTO.from(saved);
     }
 
     @Override
     @Transactional
     public CustomerResponseDTO updateCustomer(UUID id, CustomerRequestDTO request) {
-        String tenantId = getEffectiveTenantId();
-        log.info("Updating customer with ID: {} for tenant: {}", id, tenantId);
-
-        Customer customer = customerRepository.findByIdAndTenantId(id, tenantId)
-                .orElseThrow(() -> new ResourceNotFoundException("Customer not found with ID: " + id));
-
-        customer.setName(request.getName().trim());
-        customer.setEmail(request.getEmail().trim().toLowerCase());
-        customer.setPhone(request.getPhone() != null ? request.getPhone().trim() : null);
-        customer.setCountry(request.getCountry() != null ? request.getCountry().trim() : null);
-        customer.setAddressLine1(request.getAddressLine1() != null ? request.getAddressLine1().trim() : null);
-        customer.setAddressLine2(request.getAddressLine2() != null ? request.getAddressLine2().trim() : null);
-        customer.setCity(request.getCity() != null ? request.getCity().trim() : null);
-        customer.setState(request.getState() != null ? request.getState().trim() : null);
-        customer.setPostalCode(request.getPostalCode() != null ? request.getPostalCode().trim() : null);
-        if (request.getCurrency() != null && !request.getCurrency().isBlank()) {
-            customer.setCurrency(request.getCurrency().trim());
+        Customer customer = findCustomerOrThrow(id);
+        if (request.getVersion() != null && !request.getVersion().equals(customer.getVersion())) {
+            throw new ObjectOptimisticLockingFailureException(Customer.class, id);
         }
-        customer.setTaxId(request.getTaxId() != null ? request.getTaxId().trim() : null);
-        customer.setContactPerson(request.getContactPerson() != null ? request.getContactPerson().trim() : null);
-        customer.setNotes(request.getNotes());
+
+        applyFields(customer, request);
         if (request.getActive() != null) {
             customer.setActive(request.getActive());
         }
 
-        Customer updated = customerRepository.save(customer);
-        log.info("Updated customer with ID: {} for tenant: {}", updated.getId(), tenantId);
-        return mapToResponse(updated);
+        Customer updated = customerRepository.saveAndFlush(customer);
+        log.info("Updated customer id={} for tenant={} version={}", updated.getId(), updated.getTenantId(), updated.getVersion());
+        return CustomerResponseDTO.from(updated);
     }
 
     @Override
     @Transactional
-    public void deleteCustomer(UUID id, boolean hardDelete) {
-        String tenantId = getEffectiveTenantId();
-        log.info("Deleting customer with ID: {} (hardDelete={}) for tenant: {}", id, hardDelete, tenantId);
-
-        Customer customer = customerRepository.findByIdAndTenantId(id, tenantId)
-                .orElseThrow(() -> new ResourceNotFoundException("Customer not found with ID: " + id));
-
-        if (hardDelete) {
-            customerRepository.delete(customer);
-            log.info("Permanently deleted customer with ID: {} for tenant: {}", id, tenantId);
-        } else {
+    public CustomerResponseDTO archiveCustomer(UUID id) {
+        Customer customer = findCustomerOrThrow(id);
+        if (customer.isActive()) {
             customer.setActive(false);
-            customerRepository.save(customer);
-            log.info("Soft deleted customer with ID: {} for tenant: {}", id, tenantId);
+            customer = customerRepository.saveAndFlush(customer);
+            log.info("Archived customer id={} for tenant={}", customer.getId(), customer.getTenantId());
         }
+        return CustomerResponseDTO.from(customer);
     }
 
-    private String getEffectiveTenantId() {
-        String tenantId = TenantContext.getTenantId();
-        return (tenantId != null && !tenantId.isBlank()) ? tenantId : "default-tenant";
+    @Override
+    @Transactional
+    public CustomerResponseDTO restoreCustomer(UUID id) {
+        Customer customer = findCustomerOrThrow(id);
+        if (!customer.isActive()) {
+            customer.setActive(true);
+            customer = customerRepository.saveAndFlush(customer);
+            log.info("Restored customer id={} for tenant={}", customer.getId(), customer.getTenantId());
+        }
+        return CustomerResponseDTO.from(customer);
     }
 
-    private CustomerResponseDTO mapToResponse(Customer customer) {
-        return CustomerResponseDTO.builder()
-                .id(customer.getId())
-                .tenantId(customer.getTenantId())
-                .name(customer.getName())
-                .email(customer.getEmail())
-                .phone(customer.getPhone())
-                .country(customer.getCountry())
-                .addressLine1(customer.getAddressLine1())
-                .addressLine2(customer.getAddressLine2())
-                .city(customer.getCity())
-                .state(customer.getState())
-                .postalCode(customer.getPostalCode())
-                .currency(customer.getCurrency())
-                .taxId(customer.getTaxId())
-                .contactPerson(customer.getContactPerson())
-                .notes(customer.getNotes())
-                .active(customer.getActive())
-                .createdAt(customer.getCreatedAt())
-                .updatedAt(customer.getUpdatedAt())
-                .build();
+    @Override
+    @Transactional
+    public void deleteCustomer(UUID id) {
+        archiveCustomer(id);
+    }
+
+    private Customer findCustomerOrThrow(UUID id) {
+        return customerRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Customer not found with ID: " + id));
+    }
+
+    private void applyFields(Customer customer, CustomerRequestDTO request) {
+        customer.setName(request.getName().trim());
+        customer.setEmail(request.getEmail().trim().toLowerCase(Locale.ROOT));
+        customer.setPhone(trimToNull(request.getPhone()));
+        customer.setContactPerson(trimToNull(request.getContactPerson()));
+        customer.setCountry(trimToNull(request.getCountry()));
+        customer.setAddressLine1(trimToNull(request.getAddressLine1()));
+        customer.setAddressLine2(trimToNull(request.getAddressLine2()));
+        customer.setCity(trimToNull(request.getCity()));
+        customer.setState(trimToNull(request.getState()));
+        customer.setPostalCode(trimToNull(request.getPostalCode()));
+        customer.setTaxId(trimToNull(request.getTaxId()));
+        customer.setNotes(trimToNull(request.getNotes()));
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String toLikePattern(String q) {
+        if (q == null || q.isBlank()) {
+            return null;
+        }
+        String escaped = q.trim().toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 }
