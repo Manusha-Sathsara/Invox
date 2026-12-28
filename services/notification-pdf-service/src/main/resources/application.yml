@@ -6,9 +6,9 @@ spring:
     name: notification-pdf-service
 
   datasource:
-    url: jdbc:postgresql://localhost:5432/invox_db
-    username: postgres
-    password: ${DB_PASSWORD:1221}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/invox_db}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
 
   jpa:
@@ -24,7 +24,7 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          jwk-set-uri: https://api.asgardeo.io/t/pixelaura/oauth2/jwks
+          jwk-set-uri: https://api.asgardeo.io/t/${ASGARDEO_ORG:invox}/oauth2/jwks
 
 invox:
   invoice-service-url: ${INVOICE_SERVICE_URL:http://localhost:8084}

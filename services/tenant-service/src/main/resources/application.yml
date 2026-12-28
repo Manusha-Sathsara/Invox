@@ -11,7 +11,7 @@ spring:
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/invox_db}
     username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:}
+    password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:
@@ -37,12 +37,12 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          jwk-set-uri: https://api.asgardeo.io/t/${asgardeo.root-org:pixelaura}/oauth2/jwks
+          jwk-set-uri: https://api.asgardeo.io/t/${ASGARDEO_ORG:invox}/oauth2/jwks
 
 asgardeo:
-  root-org: ${ASGARDEO_ROOT_ORG:invox1}
-  token-endpoint: https://api.asgardeo.io/t/${asgardeo.root-org:invox1}/oauth2/token
-  base-api-url: https://api.asgardeo.io/t/${asgardeo.root-org:invox1}/api/server/v1
+  root-org: ${ASGARDEO_ORG:invox}
+  token-endpoint: https://api.asgardeo.io/t/${asgardeo.root-org:invox}/oauth2/token
+  base-api-url: https://api.asgardeo.io/t/${asgardeo.root-org:invox}/api/server/v1
   client-id: ${ASGARDEO_CLIENT_ID:}
   client-secret: ${ASGARDEO_CLIENT_SECRET:}
   spa-client-id: ${ASGARDEO_SPA_CLIENT_ID:}
