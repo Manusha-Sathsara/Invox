@@ -20,7 +20,6 @@ import com.invox.tenant.dto.UpdateWorkspaceRequest;
 import com.invox.tenant.dto.WorkspaceResponse;
 import com.invox.tenant.entity.InvitationStatus;
 import com.invox.tenant.entity.MembershipStatus;
-import com.invox.tenant.service.AuditLogService;
 import com.invox.tenant.service.InvitationService;
 import com.invox.tenant.service.TenantService;
 import jakarta.validation.Valid;
@@ -54,16 +53,13 @@ public class TenantController {
 
     private final TenantService tenantService;
     private final InvitationService invitationService;
-    private final AuditLogService auditLogService;
 
     public TenantController(
             TenantService tenantService,
-            InvitationService invitationService,
-            AuditLogService auditLogService
+            InvitationService invitationService
     ) {
         this.tenantService = tenantService;
         this.invitationService = invitationService;
-        this.auditLogService = auditLogService;
     }
 
     // ---- Identity-only endpoints (X-JWT-Assertion required; no workspace token) ----
@@ -120,8 +116,8 @@ public class TenantController {
 
     @GetMapping("/current")
     @PreAuthorize("hasAuthority('members:read')")
-    public WorkspaceResponse getCurrentWorkspace() {
-        return tenantService.getCurrentWorkspace();
+    public WorkspaceResponse getCurrentWorkspace(@AuthenticationPrincipal InvoxPrincipal principal) {
+        return tenantService.getCurrentWorkspace(principal);
     }
 
     @PutMapping("/current")
@@ -149,12 +145,13 @@ public class TenantController {
     @GetMapping("/current/members")
     @PreAuthorize("hasAuthority('members:read')")
     public Page<MemberResponse> listMembers(
+            @AuthenticationPrincipal InvoxPrincipal principal,
             @RequestParam(required = false) WorkspaceRole role,
             @RequestParam(required = false) MembershipStatus status,
             @RequestParam(required = false) String q,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.ASC) Pageable pageable
     ) {
-        return tenantService.listMembers(role, status, q, pageable);
+        return tenantService.listMembers(principal, role, status, q, pageable);
     }
 
     @PatchMapping("/current/members/{membershipId}/role")
@@ -224,10 +221,11 @@ public class TenantController {
     @GetMapping("/current/invitations")
     @PreAuthorize("hasAuthority('members:invite')")
     public Page<InvitationResponse> listInvitations(
+            @AuthenticationPrincipal InvoxPrincipal principal,
             @RequestParam(required = false) InvitationStatus status,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
     ) {
-        return invitationService.listInvitations(status, pageable);
+        return invitationService.listInvitations(principal, status, pageable);
     }
 
     @PostMapping("/current/invitations/{id}/resend")
@@ -252,13 +250,13 @@ public class TenantController {
     @GetMapping("/current/audit-logs")
     @PreAuthorize("hasAuthority('audit:read')")
     public Page<AuditLogResponse> listAuditLogs(
+            @AuthenticationPrincipal InvoxPrincipal principal,
             @RequestParam(required = false) String action,
             @RequestParam(required = false) String actorSub,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
     ) {
-        UUID tenantId = tenantService.requireTenantId();
-        return auditLogService.findForTenant(tenantId, action, actorSub, from, to, pageable);
+        return tenantService.listAuditLogs(principal, action, actorSub, from, to, pageable);
     }
 }

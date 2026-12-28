@@ -708,6 +708,197 @@ class TenantServiceIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void staleTokensAreRejectedOnLockCurrencyAndCurrentReadRoutes() throws Exception {
+        String ownerJwt = apimJwt("owner-1", "owner@acme.test");
+        String adminJwt = apimJwt("admin-1", "admin@acme.test");
+        String acctJwt = apimJwt("acct-1", "acct@acme.test");
+
+        UUID tenantId = createWorkspace(ownerJwt, "Acme", "acme");
+        Membership adminMem = saveMember(tenantId, "admin-1", "admin@acme.test", WorkspaceRole.ADMIN);
+        Membership acctMem = saveMember(tenantId, "acct-1", "acct@acme.test", WorkspaceRole.ACCOUNTANT);
+
+        String ownerWsToken = mintToken(ownerJwt, "acme");
+        String adminWsToken = mintToken(adminJwt, "acme");
+        String acctWsToken = mintToken(acctJwt, "acme");
+
+        // Suspend ADMIN and verify stale token fails DB-backed checks on lockCurrency and every /current/** read route
+        mockMvc.perform(post("/api/v1/tenants/current/members/{id}/suspend", adminMem.getId())
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .header("X-Workspace-Token", ownerWsToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/tenants/current")
+                        .header("X-JWT-Assertion", adminJwt)
+                        .header("X-Workspace-Token", adminWsToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/tenants/current/members")
+                        .header("X-JWT-Assertion", adminJwt)
+                        .header("X-Workspace-Token", adminWsToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/tenants/current/invitations")
+                        .header("X-JWT-Assertion", adminJwt)
+                        .header("X-Workspace-Token", adminWsToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/tenants/current/audit-logs")
+                        .header("X-JWT-Assertion", adminJwt)
+                        .header("X-Workspace-Token", adminWsToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/tenants/current/currency-lock")
+                        .header("X-JWT-Assertion", adminJwt)
+                        .header("X-Workspace-Token", adminWsToken))
+                .andExpect(status().isForbidden());
+
+        // Remove ADMIN and verify stale token is still rejected
+        mockMvc.perform(delete("/api/v1/tenants/current/members/{id}", adminMem.getId())
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .header("X-Workspace-Token", ownerWsToken))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/v1/tenants/current")
+                        .header("X-JWT-Assertion", adminJwt)
+                        .header("X-Workspace-Token", adminWsToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/tenants/current/currency-lock")
+                        .header("X-JWT-Assertion", adminJwt)
+                        .header("X-Workspace-Token", adminWsToken))
+                .andExpect(status().isForbidden());
+
+        // Demote ACCOUNTANT to VIEWER and verify stale ACCOUNTANT token cannot lock currency
+        mockMvc.perform(patch("/api/v1/tenants/current/members/{id}/role", acctMem.getId())
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .header("X-Workspace-Token", ownerWsToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("role", "VIEWER"))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/v1/tenants/current/currency-lock")
+                        .header("X-JWT-Assertion", acctJwt)
+                        .header("X-Workspace-Token", acctWsToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void duplicatePendingInviteSuspendedMemberAndInvitationIdAcceptGuards() throws Exception {
+        String ownerJwt = apimJwt("owner-1", "owner@acme.test");
+        String userJwt = apimJwt("sam-1", "sam@acme.test");
+        String otherJwt = apimJwt("other-1", "other@acme.test");
+
+        UUID tenantId = createWorkspace(ownerJwt, "Acme", "acme");
+        String ownerWsToken = mintToken(ownerJwt, "acme");
+
+        // First pending invite succeeds; duplicate pending invite for same email returns 409
+        MvcResult firstInvite = mockMvc.perform(post("/api/v1/tenants/current/invitations")
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .header("X-Workspace-Token", ownerWsToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "sam@acme.test",
+                                "role", "ACCOUNTANT"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID inviteId = UUID.fromString(objectMapper.readTree(firstInvite.getResponse().getContentAsString())
+                .get("id").asText());
+
+        mockMvc.perform(post("/api/v1/tenants/current/invitations")
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .header("X-Workspace-Token", ownerWsToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "SAM@ACME.TEST",
+                                "role", "VIEWER"
+                        ))))
+                .andExpect(status().isConflict());
+
+        // Mismatched email cannot accept by invitationId (403)
+        mockMvc.perform(post("/api/v1/tenants/invitations/accept")
+                        .header("X-JWT-Assertion", otherJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("invitationId", inviteId))))
+                .andExpect(status().isForbidden());
+
+        // Stale pending invite cannot reactivate or overwrite a SUSPENDED member (409)
+        Membership suspendedSam = saveMember(tenantId, "sam-1", "sam@acme.test", WorkspaceRole.VIEWER);
+        suspendedSam.setStatus(MembershipStatus.SUSPENDED);
+        membershipRepository.save(suspendedSam);
+
+        mockMvc.perform(post("/api/v1/tenants/invitations/accept")
+                        .header("X-JWT-Assertion", userJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("invitationId", inviteId))))
+                .andExpect(status().isConflict());
+
+        // Suspended member cannot be re-invited (409)
+        mockMvc.perform(post("/api/v1/tenants/current/invitations")
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .header("X-Workspace-Token", ownerWsToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "sam@acme.test",
+                                "role", "ADMIN"
+                        ))))
+                .andExpect(status().isConflict());
+
+        // Verify matching email can accept by invitationId once REMOVED, and revoked invite fails cleanly
+        suspendedSam.setStatus(MembershipStatus.REMOVED);
+        membershipRepository.save(suspendedSam);
+
+        mockMvc.perform(post("/api/v1/tenants/invitations/accept")
+                        .header("X-JWT-Assertion", userJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("invitationId", inviteId))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("ACCOUNTANT"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.membershipVersion").value(2));
+
+        // Revoked invite fails cleanly on accept by invitationId
+        Invitation revInv = createRawInvite(ownerJwt, ownerWsToken, "late@acme.test", "VIEWER");
+        mockMvc.perform(delete("/api/v1/tenants/current/invitations/{id}", revInv.getId())
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .header("X-Workspace-Token", ownerWsToken))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/v1/tenants/invitations/accept")
+                        .header("X-JWT-Assertion", apimJwt("late-1", "late@acme.test"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("invitationId", revInv.getId()))))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void workspaceUpdateAuditSnapshotCapturesBillingAndIdentityFields() throws Exception {
+        String ownerJwt = apimJwt("owner-1", "owner@acme.test");
+        UUID tenantId = createWorkspace(ownerJwt, "Acme", "acme");
+        String wsToken = mintToken(ownerJwt, "acme");
+
+        mockMvc.perform(put("/api/v1/tenants/current")
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .header("X-Workspace-Token", wsToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Acme Billing",
+                                "taxId", "VAT-12345",
+                                "address", "100 Main St, Colombo",
+                                "logoUrl", "https://cdn.acme.test/logo.png",
+                                "bankInstructions", "Wire to Acct 99887766"
+                        ))))
+                .andExpect(status().isOk());
+
+        var updatedLog = auditLogRepository.findAll().stream()
+                .filter(entry -> entry.getTenantId().equals(tenantId)
+                        && AuditAction.WORKSPACE_UPDATED.equals(entry.getAction()))
+                .findFirst()
+                .orElseThrow();
+
+        JsonNode after = objectMapper.readTree(updatedLog.getAfterJson());
+        assertThat(after.get("taxId").asText()).isEqualTo("VAT-12345");
+        assertThat(after.get("address").asText()).isEqualTo("100 Main St, Colombo");
+        assertThat(after.get("logoUrl").asText()).isEqualTo("https://cdn.acme.test/logo.png");
+        assertThat(after.get("bankInstructions").asText()).isEqualTo("Wire to Acct 99887766");
+    }
+
     private UUID createWorkspace(String apimJwt, String name, String slug) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/tenants")
                         .header("X-JWT-Assertion", apimJwt)

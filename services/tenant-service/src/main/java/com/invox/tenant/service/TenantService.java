@@ -1,8 +1,10 @@
 package com.invox.tenant.service;
 
+import com.invox.security.InvoxPermission;
 import com.invox.security.InvoxPrincipal;
 import com.invox.security.TenantContext;
 import com.invox.security.WorkspaceRole;
+import com.invox.tenant.dto.AuditLogResponse;
 import com.invox.tenant.dto.ChangeRoleRequest;
 import com.invox.tenant.dto.ContextTokenResponse;
 import com.invox.tenant.dto.CreateWorkspaceRequest;
@@ -31,6 +33,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Currency;
 import java.util.LinkedHashMap;
@@ -194,9 +197,10 @@ public class TenantService {
     }
 
     @Transactional(readOnly = true)
-    public WorkspaceResponse getCurrentWorkspace() {
+    public WorkspaceResponse getCurrentWorkspace(InvoxPrincipal principal) {
         UUID tenantId = requireTenantId();
         Tenant tenant = requireActiveTenant(tenantId);
+        requireActiveMemberWithPermission(tenantId, principal.sub(), InvoxPermission.MEMBERS_READ);
         return WorkspaceResponse.from(tenant);
     }
 
@@ -282,6 +286,7 @@ public class TenantService {
     public WorkspaceResponse lockCurrency(InvoxPrincipal principal) {
         UUID tenantId = requireTenantId();
         Tenant tenant = requireActiveTenantForUpdate(tenantId);
+        requireActiveMemberWithPermission(tenantId, principal.sub(), InvoxPermission.INVOICES_ISSUE);
         if (!tenant.isHasIssuedInvoice()) {
             Map<String, Object> before = snapshotTenant(tenant);
             tenant.setHasIssuedInvoice(true);
@@ -302,12 +307,15 @@ public class TenantService {
 
     @Transactional(readOnly = true)
     public Page<MemberResponse> listMembers(
+            InvoxPrincipal principal,
             WorkspaceRole role,
             MembershipStatus status,
             String queryText,
             Pageable pageable
     ) {
         UUID tenantId = requireTenantId();
+        requireActiveTenant(tenantId);
+        requireActiveMemberWithPermission(tenantId, principal.sub(), InvoxPermission.MEMBERS_READ);
         Specification<Membership> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("tenantId"), tenantId));
@@ -554,6 +562,21 @@ public class TenantService {
         return new OwnershipTransferResponse(MemberResponse.from(currentOwner), MemberResponse.from(target));
     }
 
+    @Transactional(readOnly = true)
+    public Page<AuditLogResponse> listAuditLogs(
+            InvoxPrincipal principal,
+            String action,
+            String actorSub,
+            Instant from,
+            Instant to,
+            Pageable pageable
+    ) {
+        UUID tenantId = requireTenantId();
+        requireActiveTenant(tenantId);
+        requireActiveMemberWithPermission(tenantId, principal.sub(), InvoxPermission.AUDIT_READ);
+        return auditLogService.findForTenant(tenantId, action, actorSub, from, to, pageable);
+    }
+
     public UUID requireTenantId() {
         UUID tenantId = TenantContext.getTenantId();
         if (tenantId == null) {
@@ -590,6 +613,14 @@ public class TenantService {
         return membershipRepository.findByTenantIdAndUserSub(tenantId, userSub)
                 .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)
                 .orElseThrow(() -> new TenantApiException(HttpStatus.FORBIDDEN, "Active workspace membership is required"));
+    }
+
+    Membership requireActiveMemberWithPermission(UUID tenantId, String userSub, InvoxPermission permission) {
+        Membership actor = requireActiveMember(tenantId, userSub);
+        if (!InvoxPermission.forRole(actor.getRole()).contains(permission)) {
+            throw new TenantApiException(HttpStatus.FORBIDDEN, "Insufficient role for this operation");
+        }
+        return actor;
     }
 
     Membership requireManagerMember(UUID tenantId, String userSub) {
@@ -633,6 +664,10 @@ public class TenantService {
         map.put("defaultTaxRate", tenant.getDefaultTaxRate());
         map.put("invoicePrefix", tenant.getInvoicePrefix());
         map.put("paymentTermsDays", tenant.getPaymentTermsDays());
+        map.put("taxId", tenant.getTaxId());
+        map.put("address", tenant.getAddress());
+        map.put("logoUrl", tenant.getLogoUrl());
+        map.put("bankInstructions", tenant.getBankInstructions());
         return map;
     }
 

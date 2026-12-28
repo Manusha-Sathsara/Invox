@@ -1,5 +1,6 @@
 package com.invox.tenant.service;
 
+import com.invox.security.InvoxPermission;
 import com.invox.security.InvoxPrincipal;
 import com.invox.security.WorkspaceRole;
 import com.invox.tenant.dto.AcceptInvitationRequest;
@@ -19,6 +20,7 @@ import com.invox.tenant.repository.InvitationRepository;
 import com.invox.tenant.repository.MembershipRepository;
 import com.invox.tenant.repository.TenantRepository;
 import com.invox.tenant.security.TokenHashUtil;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -51,6 +53,7 @@ public class InvitationService {
     private final TenantService tenantService;
     private final AuditLogService auditLogService;
     private final InvitationMailService invitationMailService;
+    private final EntityManager entityManager;
     private final String frontendUrl;
 
     public InvitationService(
@@ -60,6 +63,7 @@ public class InvitationService {
             TenantService tenantService,
             AuditLogService auditLogService,
             InvitationMailService invitationMailService,
+            EntityManager entityManager,
             @Value("${invox.frontend-url:http://localhost:5173}") String frontendUrl
     ) {
         this.invitationRepository = invitationRepository;
@@ -68,6 +72,7 @@ public class InvitationService {
         this.tenantService = tenantService;
         this.auditLogService = auditLogService;
         this.invitationMailService = invitationMailService;
+        this.entityManager = entityManager;
         this.frontendUrl = stripTrailingSlash(frontendUrl);
     }
 
@@ -87,9 +92,27 @@ public class InvitationService {
         )) {
             throw new TenantApiException(HttpStatus.CONFLICT, "User is already an active member of this workspace");
         }
+        if (membershipRepository.existsByTenantIdAndEmailIgnoreCaseAndStatus(
+                tenantId, normalizedEmail, MembershipStatus.SUSPENDED
+        )) {
+            throw new TenantApiException(
+                    HttpStatus.CONFLICT,
+                    "User is currently suspended in this workspace; reactivate the member instead of inviting"
+            );
+        }
+
+        Instant now = Instant.now();
+        if (invitationRepository.existsByTenantIdAndEmailIgnoreCaseAndStatusAndExpiresAtAfter(
+                tenantId, normalizedEmail, InvitationStatus.INVITED, now
+        )) {
+            throw new TenantApiException(
+                    HttpStatus.CONFLICT,
+                    "An active invitation already exists for this email; resend or revoke it instead"
+            );
+        }
 
         String rawToken = TokenHashUtil.generateToken();
-        Instant expiresAt = Instant.now().plus(INVITATION_TTL);
+        Instant expiresAt = now.plus(INVITATION_TTL);
 
         Invitation invitation = new Invitation();
         invitation.setTenantId(tenantId);
@@ -125,9 +148,14 @@ public class InvitationService {
     }
 
     @Transactional(readOnly = true)
-    public Page<InvitationResponse> listInvitations(InvitationStatus status, Pageable pageable) {
+    public Page<InvitationResponse> listInvitations(
+            InvoxPrincipal principal,
+            InvitationStatus status,
+            Pageable pageable
+    ) {
         UUID tenantId = tenantService.requireTenantId();
         Tenant tenant = tenantService.requireActiveTenant(tenantId);
+        tenantService.requireActiveMemberWithPermission(tenantId, principal.sub(), InvoxPermission.MEMBERS_INVITE);
 
         Specification<Invitation> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -245,17 +273,27 @@ public class InvitationService {
             throw new TenantApiException(HttpStatus.BAD_REQUEST, "Either invitation token or invitationId is required");
         }
 
+        String presentedTokenHash = hasToken ? TokenHashUtil.sha256Hex(request.token().trim()) : null;
         Invitation invitation = (hasToken
-                ? invitationRepository.findByTokenHash(TokenHashUtil.sha256Hex(request.token().trim()))
+                ? invitationRepository.findByTokenHash(presentedTokenHash)
                 : invitationRepository.findById(request.invitationId()))
                 .orElseThrow(() -> new TenantApiException(HttpStatus.NOT_FOUND, "Invitation not found"));
 
-        // Verify email ownership before revealing invitation lifecycle state.
+        // Verify email ownership before acquiring lock or revealing invitation lifecycle state.
         if (!invitation.getEmail().equalsIgnoreCase(actorEmail)) {
             throw new TenantApiException(HttpStatus.FORBIDDEN, "Invitation does not match the authenticated user email");
         }
 
         Tenant tenant = tenantService.requireActiveTenantForUpdate(invitation.getTenantId());
+        // Re-read after locking the tenant row so concurrent revoke/resend/accept cannot use a stale L1 snapshot.
+        entityManager.refresh(invitation);
+
+        if (hasToken && !presentedTokenHash.equals(invitation.getTokenHash())) {
+            throw new TenantApiException(HttpStatus.NOT_FOUND, "Invitation not found");
+        }
+        if (!invitation.getEmail().equalsIgnoreCase(actorEmail)) {
+            throw new TenantApiException(HttpStatus.FORBIDDEN, "Invitation does not match the authenticated user email");
+        }
         assertInvitationActionable(invitation);
 
         Optional<Membership> existingOpt = membershipRepository.findByTenantIdAndUserSub(tenant.getId(), principal.sub());
@@ -264,6 +302,12 @@ public class InvitationService {
             membership = existingOpt.get();
             if (membership.getStatus() == MembershipStatus.ACTIVE) {
                 throw new TenantApiException(HttpStatus.CONFLICT, "You are already an active member of this workspace");
+            }
+            if (membership.getStatus() == MembershipStatus.SUSPENDED) {
+                throw new TenantApiException(
+                        HttpStatus.CONFLICT,
+                        "Your membership in this workspace is suspended; ask an administrator to reactivate your account"
+                );
             }
             membership.setEmail(actorEmail);
             membership.setRole(invitation.getRole());
@@ -317,6 +361,12 @@ public class InvitationService {
         }
 
         Tenant tenant = tenantService.requireActiveTenantForUpdate(invitation.getTenantId());
+        // Re-read after locking the tenant row so concurrent revoke/accept/decline cannot use a stale L1 snapshot.
+        entityManager.refresh(invitation);
+
+        if (!invitation.getEmail().equalsIgnoreCase(actorEmail)) {
+            throw new TenantApiException(HttpStatus.FORBIDDEN, "Invitation does not match the authenticated user email");
+        }
         assertInvitationActionable(invitation);
 
         Map<String, Object> before = snapshotInvitation(invitation);
