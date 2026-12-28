@@ -1,62 +1,87 @@
 package com.invox.product.entity;
 
-import jakarta.persistence.*;
-import lombok.*;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.hibernate.annotations.TenantId;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "products", indexes = {
-        @Index(name = "idx_product_tenant", columnList = "tenant_id"),
-        @Index(name = "idx_product_sku", columnList = "sku")
-})
+@Table(name = "products", schema = "product")
 @Getter
-@Setter
 @NoArgsConstructor
-@AllArgsConstructor
-@Builder
 public class Product {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(name = "tenant_id", nullable = false)
-    private String tenantId;
+    // Populated and filtered automatically by Hibernate 6 from TenantContext; no setter exposed.
+    @TenantId
+    @Column(name = "tenant_id", nullable = false, updatable = false)
+    private UUID tenantId;
 
-    @Column(nullable = false)
-    private String name;
-
-    @Column(columnDefinition = "TEXT")
-    private String description;
-
+    @Setter
+    @Column(name = "sku", length = 64)
     private String sku;
 
-    @Column(nullable = false, precision = 12, scale = 2)
+    @Setter
+    @Column(name = "name", nullable = false, length = 160)
+    private String name;
+
+    @Setter
+    @Column(name = "description", length = 1000)
+    private String description;
+
+    @Setter
+    @Column(name = "unit_price", nullable = false, precision = 14, scale = 2)
     private BigDecimal unitPrice;
 
-    @Builder.Default
-    private String currency = "USD";
+    @Setter
+    @Column(name = "unit", nullable = false, length = 32)
+    private String unit = "unit";
 
-    @Builder.Default
-    @Column(precision = 5, scale = 2)
-    private BigDecimal taxRate = BigDecimal.ZERO;
+    @Setter
+    @Column(name = "tax_rate", nullable = false, precision = 5, scale = 2)
+    private BigDecimal taxRate = new BigDecimal("0.00");
 
-    @Builder.Default
-    private String unitOfMeasure = "UNIT";
+    @Setter
+    @Column(name = "active", nullable = false)
+    private boolean active = true;
 
-    @Builder.Default
-    private Boolean active = true;
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
-    @CreationTimestamp
-    @Column(name = "created_at", updatable = false)
-    private LocalDateTime createdAt;
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
 
-    @UpdateTimestamp
-    @Column(name = "updated_at")
-    private LocalDateTime updatedAt;
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    @PrePersist
+    void onCreate() {
+        Instant now = Instant.now();
+        if (this.createdAt == null) {
+            this.createdAt = now;
+        }
+        this.updatedAt = now;
+    }
+
+    @PreUpdate
+    void onUpdate() {
+        this.updatedAt = Instant.now();
+    }
 }

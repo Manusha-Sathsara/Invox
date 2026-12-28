@@ -4,21 +4,52 @@ server:
 spring:
   application:
     name: product-service
-
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../../.env[.properties]
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/invox_db}
     username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
-
+  data:
+    web:
+      pageable:
+        max-page-size: 100
   jpa:
+    open-in-view: false
     hibernate:
-      ddl-auto: update
-    show-sql: true
+      ddl-auto: validate
     properties:
       hibernate:
-        format_sql: true
-        dialect: org.hibernate.dialect.PostgreSQLDialect
+        default_schema: product
+  flyway:
+    enabled: true
+    schemas: product
+    default-schema: product
+    create-schemas: true
+
+invox:
+  security:
+    apim-assertion:
+      issuer: ${APIM_JWT_ISSUER:${APIM_ASSERTION_ISSUER:https://localhost:9443/oauth2/token}}
+      public-key-pem: ${APIM_ASSERTION_PUBLIC_KEY_PEM:}
+      public-key-path: ${APIM_ASSERTION_PUBLIC_KEY_PATH:}
+      jwks-uri: ${APIM_ASSERTION_JWKS_URI:}
+      expected-audience: ${APIM_ASSERTION_AUDIENCE:}
+    workspace-token:
+      issuer: ${WORKSPACE_TOKEN_ISSUER:invox-tenant-service}
+      jwks-uri: ${TENANT_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+    permit-all-paths:
+      - /actuator/health/**
+      - /actuator/info
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
 
 management:
   endpoints:
@@ -27,9 +58,10 @@ management:
         include: health,info
   endpoint:
     health:
-      show-details: always
-
-logging:
-  level:
-    com.invox.product: DEBUG
-    org.springframework.security: INFO
+      probes:
+        enabled: true
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
