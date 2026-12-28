@@ -100,7 +100,9 @@ public class EmailOutboxWorker {
         List<Future<?>> futures = new ArrayList<>(claimed.size());
         for (EmailOutbox email : claimed) {
             if (!concurrencySemaphore.tryAcquire()) {
-                emailOutboxQueue.markFailedOrDeadLetter(email.getId(), "Mail worker concurrency exhausted", Instant.now());
+                if (!emailOutboxQueue.markFailedOrDeadLetter(email.getId(), workerId, "Mail worker concurrency exhausted", Instant.now())) {
+                    log.warn("Worker {} lost lease before marking email_outbox id={} failed (concurrency exhausted)", workerId, email.getId());
+                }
                 continue;
             }
             futures.add(executorService.submit(() -> {
@@ -130,7 +132,9 @@ public class EmailOutboxWorker {
         if (!mailProperties.isEnabled()) {
             log.info("Mail delivery disabled (invox.mail.enabled=false); recorded simulated send for email id={} to='{}' subject='{}'",
                     email.getId(), email.getRecipientEmail(), email.getSubject());
-            emailOutboxQueue.markSent(email.getId());
+            if (!emailOutboxQueue.markSent(email.getId(), workerId)) {
+                log.warn("Worker {} lost lease before marking simulated email_outbox id={} SENT", workerId, email.getId());
+            }
             return;
         }
         try {
@@ -146,13 +150,18 @@ public class EmailOutboxWorker {
             helper.setText(email.getBodyHtml(), true);
             mailSender.send(message);
 
-            emailOutboxQueue.markSent(email.getId());
+            if (!emailOutboxQueue.markSent(email.getId(), workerId)) {
+                log.warn("Worker {} lost lease before marking email_outbox id={} SENT", workerId, email.getId());
+                return;
+            }
             log.info("Sent email outbox id={} to='{}'", email.getId(), email.getRecipientEmail());
         } catch (Exception ex) {
             String message = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             log.warn("Email outbox id={} failed on attempt {}/{}: {}",
                     email.getId(), email.getAttempts(), email.getMaxAttempts(), message);
-            emailOutboxQueue.markFailedOrDeadLetter(email.getId(), message, Instant.now());
+            if (!emailOutboxQueue.markFailedOrDeadLetter(email.getId(), workerId, message, Instant.now())) {
+                log.warn("Worker {} lost lease before recording failure for email_outbox id={}", workerId, email.getId());
+            }
         }
     }
 

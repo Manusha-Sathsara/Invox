@@ -25,7 +25,7 @@ public interface EmailOutboxQueue {
 
     int reclaimExpiredLeases(Instant now);
 
-    void markSent(UUID emailId);
+    boolean markSent(UUID emailId, String workerId);
 
-    void markFailedOrDeadLetter(UUID emailId, String errorMessage, Instant now);
+    boolean markFailedOrDeadLetter(UUID emailId, String workerId, String errorMessage, Instant now);
 }

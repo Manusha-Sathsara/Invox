@@ -111,7 +111,9 @@ public class PdfJobWorker {
         List<Future<?>> futures = new ArrayList<>(claimed.size());
         for (PdfJob job : claimed) {
             if (!concurrencySemaphore.tryAcquire()) {
-                pdfJobQueue.markFailedOrDeadLetter(job.getId(), "Worker concurrency exhausted", Instant.now());
+                if (!pdfJobQueue.markFailedOrDeadLetter(job.getId(), workerId, "Worker concurrency exhausted", Instant.now())) {
+                    log.warn("Worker {} lost lease before marking pdf_job id={} failed (concurrency exhausted)", workerId, job.getId());
+                }
                 continue;
             }
             futures.add(executorService.submit(() -> {
@@ -148,14 +150,19 @@ public class PdfJobWorker {
                     : null;
 
             pdfStoragePort.store(job.getTenantId(), artifactKey, pdfBytes, etag, expiresAt);
-            pdfJobQueue.markReady(job.getId(), artifactKey, etag, pdfBytes.length);
+            if (!pdfJobQueue.markReady(job.getId(), workerId, artifactKey, etag, pdfBytes.length)) {
+                log.warn("Worker {} lost lease before marking pdf_job id={} READY", workerId, job.getId());
+                return;
+            }
             log.info("PDF job id={} completed (invoiceId={} v{} bytes={} etag={})",
                     job.getId(), job.getInvoiceId(), job.getInvoiceVersion(), pdfBytes.length, etag);
         } catch (Exception ex) {
             String message = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             log.warn("PDF job id={} failed on attempt {}/{}: {}",
                     job.getId(), job.getAttempts(), job.getMaxAttempts(), message);
-            pdfJobQueue.markFailedOrDeadLetter(job.getId(), message, Instant.now());
+            if (!pdfJobQueue.markFailedOrDeadLetter(job.getId(), workerId, message, Instant.now())) {
+                log.warn("Worker {} lost lease before recording failure for pdf_job id={}", workerId, job.getId());
+            }
         }
     }
 

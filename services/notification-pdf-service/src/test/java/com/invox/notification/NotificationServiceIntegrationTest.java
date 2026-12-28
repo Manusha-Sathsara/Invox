@@ -67,6 +67,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -645,6 +646,190 @@ class NotificationServiceIntegrationTest {
         assertThat(dead.getStatus()).isEqualTo(EmailStatus.DEAD_LETTER);
         assertThat(dead.getAttempts()).isEqualTo(3);
         assertThat(dead.getLastError()).contains("SMTP 451");
+    }
+
+    @Test
+    void staleWorkerCannotOverwriteReclaimedLeaseOnPdfOrEmailQueues() throws Exception {
+        UUID invoiceId = UUID.randomUUID();
+        String snapshotJson = objectMapper.writeValueAsString(
+                sampleInvoice(invoiceId, TENANT_1, "INV-FENCE-1", 1L));
+        PdfJob job = pdfJobQueue.enqueue(TENANT_1, invoiceId, 1L, snapshotJson, "sub-1");
+
+        List<PdfJob> claimedA = pdfJobQueue.claimNextBatch("worker-a", 1, 1, Duration.ofSeconds(1));
+        assertThat(claimedA).hasSize(1);
+        assertThat(claimedA.get(0).getLockedBy()).isEqualTo("worker-a");
+
+        // Simulate lease expiration -> reclaim -> Worker B claims the job
+        jdbcTemplate.update(
+                "UPDATE notification.pdf_jobs SET locked_until = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minusSeconds(60)), job.getId());
+        Instant pdfReclaimAt = Instant.now().minusMillis(10).plusNanos(789);
+        assertThat(pdfJobQueue.reclaimExpiredLeases(pdfReclaimAt)).isEqualTo(1);
+        PdfJob afterReclaim = pdfJobRepository.findById(job.getId()).orElseThrow();
+        assertThat(afterReclaim.getNextRunAt()).isEqualTo(pdfReclaimAt.truncatedTo(ChronoUnit.MICROS));
+
+        List<PdfJob> claimedB = pdfJobQueue.claimNextBatch("worker-b", 1, 1, Duration.ofSeconds(60));
+        assertThat(claimedB).hasSize(1);
+        assertThat(claimedB.get(0).getLockedBy()).isEqualTo("worker-b");
+
+        // Stale Worker A wakes up and attempts markReady / markFailedOrDeadLetter
+        assertThat(pdfJobQueue.markReady(job.getId(), "worker-a", "stale-key", "b".repeat(64), 123L)).isFalse();
+        assertThat(pdfJobQueue.markFailedOrDeadLetter(job.getId(), "worker-a", "stale error", Instant.now().plusNanos(999)))
+                .isFalse();
+
+        PdfJob stillOwnedByB = pdfJobRepository.findById(job.getId()).orElseThrow();
+        assertThat(stillOwnedByB.getStatus()).isEqualTo(PdfJobStatus.PROCESSING);
+        assertThat(stillOwnedByB.getLockedBy()).isEqualTo("worker-b");
+        assertThat(stillOwnedByB.getArtifactKey()).isNull();
+        assertThat(stillOwnedByB.getEtag()).isNull();
+        assertThat(stillOwnedByB.getSizeBytes()).isNull();
+        assertThat(stillOwnedByB.getLastError()).doesNotContain("stale error");
+
+        // Current lease owner Worker B succeeds
+        assertThat(pdfJobQueue.markReady(job.getId(), "worker-b", "fresh-key", "c".repeat(64), 456L)).isTrue();
+        PdfJob finishedPdf = pdfJobRepository.findById(job.getId()).orElseThrow();
+        assertThat(finishedPdf.getStatus()).isEqualTo(PdfJobStatus.READY);
+        assertThat(finishedPdf.getArtifactKey()).isEqualTo("fresh-key");
+
+        // Verify worker ownership fencing on EmailOutboxQueue as well
+        EmailOutbox email = emailOutboxQueue.enqueue(
+                TENANT_1, "email-fence-1", "ap@acme.test", "Invoice INV-FENCE-1", "<p>Hi</p>", invoiceId);
+        assertThat(emailOutboxQueue.claimNextBatch("mail-a", 1, 1, Duration.ofSeconds(1))).hasSize(1);
+
+        jdbcTemplate.update(
+                "UPDATE notification.email_outbox SET locked_until = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minusSeconds(60)), email.getId());
+        Instant emailReclaimAt = Instant.now().minusMillis(10).plusNanos(654);
+        assertThat(emailOutboxQueue.reclaimExpiredLeases(emailReclaimAt)).isEqualTo(1);
+        assertThat(emailOutboxRepository.findById(email.getId()).orElseThrow().getNextRunAt())
+                .isEqualTo(emailReclaimAt.truncatedTo(ChronoUnit.MICROS));
+        assertThat(emailOutboxQueue.claimNextBatch("mail-b", 1, 1, Duration.ofSeconds(60))).hasSize(1);
+
+        assertThat(emailOutboxQueue.markSent(email.getId(), "mail-a")).isFalse();
+        assertThat(emailOutboxQueue.markFailedOrDeadLetter(email.getId(), "mail-a", "stale mail error", Instant.now().plusNanos(321)))
+                .isFalse();
+
+        EmailOutbox stillOwnedEmail = emailOutboxRepository.findById(email.getId()).orElseThrow();
+        assertThat(stillOwnedEmail.getStatus()).isEqualTo(EmailStatus.PROCESSING);
+        assertThat(stillOwnedEmail.getLockedBy()).isEqualTo("mail-b");
+        assertThat(stillOwnedEmail.getLastError()).doesNotContain("stale mail error");
+
+        Instant nanosecondNow = Instant.now().plusNanos(555);
+        assertThat(emailOutboxQueue.markFailedOrDeadLetter(email.getId(), "mail-b", "transient smtp error", nanosecondNow))
+                .isTrue();
+        EmailOutbox retriedEmail = emailOutboxRepository.findById(email.getId()).orElseThrow();
+        assertThat(retriedEmail.getStatus()).isEqualTo(EmailStatus.PENDING);
+        assertThat(retriedEmail.getUpdatedAt()).isEqualTo(nanosecondNow.truncatedTo(ChronoUnit.MICROS));
+
+        jdbcTemplate.update(
+                "UPDATE notification.email_outbox SET next_run_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minusSeconds(1)), email.getId());
+        assertThat(emailOutboxQueue.claimNextBatch("mail-b", 1, 1, Duration.ofSeconds(60))).hasSize(1);
+        assertThat(emailOutboxQueue.markSent(email.getId(), "mail-b")).isTrue();
+        assertThat(emailOutboxRepository.findById(email.getId()).orElseThrow().getStatus()).isEqualTo(EmailStatus.SENT);
+    }
+
+    @Test
+    void reEnqueueReadyJobWithExpiredOrMissingArtifactResetsToPendingAndRerenders() throws Exception {
+        UUID invoiceId = UUID.randomUUID();
+        InvoiceSnapshot initialSnapshot = sampleInvoice(invoiceId, TENANT_1, "INV-2026-4001", 5L);
+        InvoiceSnapshot refreshedSnapshot = sampleInvoice(invoiceId, TENANT_1, "INV-2026-4001", 5L);
+        refreshedSnapshot.setCustomerName("Globex Renewed Corp");
+
+        String viewerApim = apimJwt("viewer-1", "viewer@t1.test");
+        String viewerWs = workspaceJwt("viewer-1", TENANT_1, WorkspaceRole.VIEWER);
+
+        mockServer.expect(ExpectedCount.once(), requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + invoiceId))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.OK)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(objectMapper.writeValueAsString(initialSnapshot)));
+        mockServer.expect(ExpectedCount.once(), requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + invoiceId))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.OK)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(objectMapper.writeValueAsString(initialSnapshot)));
+        mockServer.expect(ExpectedCount.once(), requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + invoiceId))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.OK)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(objectMapper.writeValueAsString(refreshedSnapshot)));
+        mockServer.expect(ExpectedCount.once(), requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + invoiceId))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.OK)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(objectMapper.writeValueAsString(refreshedSnapshot)));
+
+        MvcResult firstEnqueue = mockMvc.perform(post("/api/v1/invoices/{invoiceId}/pdf/jobs", invoiceId)
+                        .header("X-JWT-Assertion", viewerApim)
+                        .header("X-Workspace-Token", viewerWs))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andReturn();
+        UUID jobId = UUID.fromString(objectMapper.readTree(firstEnqueue.getResponse().getContentAsString())
+                .get("jobId").asText());
+
+        // Worker renders initial artifact -> READY
+        assertThat(pdfJobWorker.processOnce()).isEqualTo(1);
+        PdfJob readyJob = pdfJobRepository.findById(jobId).orElseThrow();
+        assertThat(readyJob.getStatus()).isEqualTo(PdfJobStatus.READY);
+
+        // Valid artifact still returns 200 OK
+        mockMvc.perform(post("/api/v1/invoices/{invoiceId}/pdf/jobs", invoiceId)
+                        .header("X-JWT-Assertion", viewerApim)
+                        .header("X-Workspace-Token", viewerWs))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.header().exists(HttpHeaders.ETAG))
+                .andExpect(jsonPath("$.status").value("READY"));
+
+        // Case 1: artifact expired past 24h TTL -> re-enqueue resets READY -> PENDING and returns 202 Accepted
+        jdbcTemplate.update(
+                "UPDATE notification.pdf_artifacts SET expires_at = ? WHERE artifact_key = ?",
+                Timestamp.from(Instant.now().minusSeconds(60)), readyJob.getArtifactKey());
+        jdbcTemplate.update(
+                "UPDATE notification.pdf_jobs SET last_error = 'stale note' WHERE id = ?", jobId);
+
+        mockMvc.perform(post("/api/v1/invoices/{invoiceId}/pdf/jobs", invoiceId)
+                        .header("X-JWT-Assertion", viewerApim)
+                        .header("X-Workspace-Token", viewerWs))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.jobId").value(jobId.toString()))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.attempts").value(0));
+
+        PdfJob resetJob = pdfJobRepository.findById(jobId).orElseThrow();
+        assertThat(resetJob.getArtifactKey()).isNull();
+        assertThat(resetJob.getEtag()).isNull();
+        assertThat(resetJob.getSizeBytes()).isNull();
+        assertThat(resetJob.getLastError()).isNull();
+        assertThat(resetJob.getInvoiceSnapshotJson()).contains("Globex Renewed Corp");
+
+        // Worker renders the reset job back to READY with the refreshed snapshot
+        assertThat(pdfJobWorker.processOnce()).isEqualTo(1);
+        PdfJob reRendered = pdfJobRepository.findById(jobId).orElseThrow();
+        assertThat(reRendered.getStatus()).isEqualTo(PdfJobStatus.READY);
+
+        MvcResult dlResult = mockMvc.perform(get("/api/v1/invoices/{invoiceId}/pdf/jobs/{jobId}/download", invoiceId, jobId)
+                        .header("X-JWT-Assertion", viewerApim)
+                        .header("X-Workspace-Token", viewerWs))
+                .andExpect(status().isOk())
+                .andReturn();
+        try (PdfReader reader = new PdfReader(dlResult.getResponse().getContentAsByteArray())) {
+            assertThat(new PdfTextExtractor(reader).getTextFromPage(1)).contains("Globex Renewed Corp");
+        }
+
+        // Case 2: artifact row completely missing -> re-enqueue resets READY -> PENDING and returns 202 Accepted
+        jdbcTemplate.update("DELETE FROM notification.pdf_artifacts WHERE artifact_key = ?", reRendered.getArtifactKey());
+        mockMvc.perform(post("/api/v1/invoices/{invoiceId}/pdf/jobs", invoiceId)
+                        .header("X-JWT-Assertion", viewerApim)
+                        .header("X-Workspace-Token", viewerWs))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.jobId").value(jobId.toString()))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        assertThat(pdfJobWorker.processOnce()).isEqualTo(1);
+        assertThat(pdfJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(PdfJobStatus.READY);
+
+        mockServer.verify();
     }
 
     @Test

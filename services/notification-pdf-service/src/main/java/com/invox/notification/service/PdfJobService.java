@@ -56,6 +56,12 @@ public class PdfJobService {
 
         String snapshotJson = serializeSnapshot(snapshot);
         PdfJob job = pdfJobQueue.enqueue(tenantId, invoiceId, snapshot.getVersion(), snapshotJson, requestedBySub);
+        if (job.getStatus() == PdfJobStatus.READY
+                && pdfStoragePort.load(tenantId, job.getArtifactKey()).isEmpty()) {
+            log.info("Stored PDF artifact missing or expired for pdf_job id={} tenant={} key={}; resetting to PENDING",
+                    job.getId(), tenantId, job.getArtifactKey());
+            job = pdfJobQueue.resetReadyToPending(job.getId(), tenantId, snapshotJson);
+        }
         return PdfJobResponse.from(job);
     }
 

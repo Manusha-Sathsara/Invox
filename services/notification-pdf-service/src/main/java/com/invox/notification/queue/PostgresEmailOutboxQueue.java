@@ -86,22 +86,23 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
             "UPDATE notification.email_outbox "
                     + "SET status = 'SENT', locked_by = NULL, locked_until = NULL, "
                     + "last_error = NULL, updated_at = ? "
-                    + "WHERE id = ? AND status = 'PROCESSING'";
+                    + "WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?";
 
     private static final String SELECT_ATTEMPTS_SQL =
-            "SELECT attempts, max_attempts FROM notification.email_outbox WHERE id = ?";
+            "SELECT attempts, max_attempts FROM notification.email_outbox "
+                    + "WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?";
 
     private static final String MARK_RETRY_SQL =
             "UPDATE notification.email_outbox "
                     + "SET status = 'PENDING', locked_by = NULL, locked_until = NULL, "
                     + "next_run_at = ?, last_error = ?, updated_at = ? "
-                    + "WHERE id = ? AND status = 'PROCESSING'";
+                    + "WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?";
 
     private static final String MARK_DEAD_LETTER_SQL =
             "UPDATE notification.email_outbox "
                     + "SET status = 'DEAD_LETTER', locked_by = NULL, locked_until = NULL, "
                     + "last_error = ?, updated_at = ? "
-                    + "WHERE id = ? AND status = 'PROCESSING'";
+                    + "WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?";
 
     private static final RowMapper<EmailOutbox> ROW_MAPPER = PostgresEmailOutboxQueue::mapRow;
 
@@ -343,7 +344,7 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
 
     @Override
     public int reclaimExpiredLeases(Instant now) {
-        Timestamp nowTs = Timestamp.from(now);
+        Timestamp nowTs = Timestamp.from(now.truncatedTo(ChronoUnit.MICROS));
         Integer total = txTemplate.execute(status -> {
             int requeued = jdbcTemplate.update(RECLAIM_TO_PENDING_SQL, nowTs, nowTs, nowTs);
             int deadLettered = jdbcTemplate.update(RECLAIM_TO_DLQ_SQL, nowTs, nowTs);
@@ -357,51 +358,67 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
     }
 
     @Override
-    public void markSent(UUID emailId) {
-        Timestamp nowTs = Timestamp.from(Instant.now());
-        int updated = jdbcTemplate.update(MARK_SENT_SQL, nowTs, emailId);
+    public boolean markSent(UUID emailId, String workerId) {
+        String safeWorkerId = requireWorkerId(workerId);
+        Timestamp nowTs = Timestamp.from(Instant.now().truncatedTo(ChronoUnit.MICROS));
+        int updated = jdbcTemplate.update(MARK_SENT_SQL, nowTs, emailId, safeWorkerId);
         if (updated == 0) {
-            log.warn("markSent affected 0 rows for email_outbox id={}", emailId);
+            log.warn("markSent affected 0 rows for email_outbox id={} workerId={} (lease expired, reclaimed, or owned by another worker)",
+                    emailId, safeWorkerId);
+            return false;
         }
+        return true;
     }
 
     @Override
-    public void markFailedOrDeadLetter(UUID emailId, String errorMessage, Instant now) {
+    public boolean markFailedOrDeadLetter(UUID emailId, String workerId, String errorMessage, Instant now) {
+        String safeWorkerId = requireWorkerId(workerId);
         String sanitized = sanitizeError(errorMessage);
-        Timestamp nowTs = Timestamp.from(now);
+        Instant truncatedNow = now.truncatedTo(ChronoUnit.MICROS);
+        Timestamp nowTs = Timestamp.from(truncatedNow);
         String selectSql = dialectDetector.isPostgres() ? SELECT_ATTEMPTS_SQL + " FOR UPDATE" : SELECT_ATTEMPTS_SQL;
 
-        txTemplate.executeWithoutResult(status -> {
+        Boolean updatedRow = txTemplate.execute(status -> {
             List<int[]> rows = jdbcTemplate.query(
                     selectSql,
                     (rs, rowNum) -> new int[]{rs.getInt("attempts"), rs.getInt("max_attempts")},
-                    emailId
+                    emailId,
+                    safeWorkerId
             );
             if (rows.isEmpty()) {
-                return;
+                log.warn("markFailedOrDeadLetter affected 0 rows for email_outbox id={} workerId={} (lease expired, reclaimed, or owned by another worker)",
+                        emailId, safeWorkerId);
+                return false;
             }
             int attempts = rows.get(0)[0];
             int maxAttempts = rows.get(0)[1];
             if (attempts >= maxAttempts) {
-                int updated = jdbcTemplate.update(MARK_DEAD_LETTER_SQL, sanitized, nowTs, emailId);
+                int updated = jdbcTemplate.update(MARK_DEAD_LETTER_SQL, sanitized, nowTs, emailId, safeWorkerId);
                 if (updated == 1) {
                     log.error("Email outbox id={} moved to DEAD_LETTER after {} attempts: {}", emailId, attempts, sanitized);
+                    return true;
                 }
             } else {
-                Instant nextRunAt = computeNextRunAt(now, attempts);
+                Instant nextRunAt = computeNextRunAt(truncatedNow, attempts);
                 int updated = jdbcTemplate.update(
                         MARK_RETRY_SQL,
                         Timestamp.from(nextRunAt),
                         sanitized,
                         nowTs,
-                        emailId
+                        emailId,
+                        safeWorkerId
                 );
                 if (updated == 1) {
                     log.warn("Email outbox id={} failed on attempt {}/{}; scheduled retry at {}",
                             emailId, attempts, maxAttempts, nextRunAt);
+                    return true;
                 }
             }
+            log.warn("markFailedOrDeadLetter affected 0 rows for email_outbox id={} workerId={} (lease expired, reclaimed, or owned by another worker)",
+                    emailId, safeWorkerId);
+            return false;
         });
+        return Boolean.TRUE.equals(updatedRow);
     }
 
     private Instant computeNextRunAt(Instant now, int attempts) {
@@ -450,6 +467,13 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
         }
         String cleaned = raw.replaceAll("[\\r\\n\\t]+", " ").trim();
         return truncate(cleaned, MAX_ERROR_LENGTH);
+    }
+
+    private static String requireWorkerId(String workerId) {
+        if (workerId == null || workerId.isBlank()) {
+            throw new IllegalArgumentException("workerId must not be blank");
+        }
+        return truncate(workerId, 64);
     }
 
     private static String truncate(String value, int maxLen) {

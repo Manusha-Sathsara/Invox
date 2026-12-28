@@ -51,6 +51,17 @@ public class PostgresPdfJobQueue implements PdfJobQueue {
             "SELECT " + SELECT_COLUMNS + " FROM notification.pdf_jobs "
                     + "WHERE tenant_id = ? AND invoice_id = ? AND invoice_version = ?";
 
+    private static final String SELECT_BY_ID_AND_TENANT_SQL =
+            "SELECT " + SELECT_COLUMNS + " FROM notification.pdf_jobs "
+                    + "WHERE id = ? AND tenant_id = ?";
+
+    private static final String RESET_READY_TO_PENDING_SQL =
+            "UPDATE notification.pdf_jobs "
+                    + "SET status = 'PENDING', attempts = 0, locked_by = NULL, locked_until = NULL, "
+                    + "next_run_at = ?, artifact_key = NULL, etag = NULL, size_bytes = NULL, "
+                    + "last_error = NULL, invoice_snapshot_json = ?, updated_at = ? "
+                    + "WHERE id = ? AND tenant_id = ? AND status = 'READY'";
+
     private static final String INSERT_H2_SQL =
             "INSERT INTO notification.pdf_jobs (" + SELECT_COLUMNS + ") "
                     + "VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, ?, NULL, NULL, NULL, NULL, ?, ?, ?)";
@@ -87,22 +98,23 @@ public class PostgresPdfJobQueue implements PdfJobQueue {
             "UPDATE notification.pdf_jobs "
                     + "SET status = 'READY', artifact_key = ?, etag = ?, size_bytes = ?, "
                     + "locked_by = NULL, locked_until = NULL, last_error = NULL, updated_at = ? "
-                    + "WHERE id = ? AND status = 'PROCESSING'";
+                    + "WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?";
 
     private static final String SELECT_ATTEMPTS_SQL =
-            "SELECT attempts, max_attempts FROM notification.pdf_jobs WHERE id = ?";
+            "SELECT attempts, max_attempts FROM notification.pdf_jobs "
+                    + "WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?";
 
     private static final String MARK_FAILED_SQL =
             "UPDATE notification.pdf_jobs "
                     + "SET status = 'FAILED', locked_by = NULL, locked_until = NULL, "
                     + "next_run_at = ?, last_error = ?, updated_at = ? "
-                    + "WHERE id = ? AND status = 'PROCESSING'";
+                    + "WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?";
 
     private static final String MARK_DEAD_LETTER_SQL =
             "UPDATE notification.pdf_jobs "
                     + "SET status = 'DEAD_LETTER', locked_by = NULL, locked_until = NULL, "
                     + "last_error = ?, updated_at = ? "
-                    + "WHERE id = ? AND status = 'PROCESSING'";
+                    + "WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?";
 
     private static final RowMapper<PdfJob> ROW_MAPPER = PostgresPdfJobQueue::mapRow;
 
@@ -215,6 +227,24 @@ public class PostgresPdfJobQueue implements PdfJobQueue {
 
         return findByKey(tenantId, invoiceId, invoiceVersion)
                 .orElseThrow(() -> new IllegalStateException("Failed to enqueue or locate PDF job"));
+    }
+
+    @Override
+    public PdfJob resetReadyToPending(UUID jobId, UUID tenantId, String snapshotJson) {
+        requireNonNilTenant(tenantId);
+        if (jobId == null) {
+            throw new IllegalArgumentException("jobId must not be null");
+        }
+        if (snapshotJson == null || snapshotJson.isBlank()) {
+            throw new IllegalArgumentException("snapshotJson must not be blank");
+        }
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        Timestamp nowTs = Timestamp.from(now);
+        return txTemplate.execute(status -> {
+            jdbcTemplate.update(RESET_READY_TO_PENDING_SQL, nowTs, snapshotJson, nowTs, jobId, tenantId);
+            return findByIdAndTenant(jobId, tenantId)
+                    .orElseThrow(() -> new IllegalStateException("PDF job not found after reset: " + jobId));
+        });
     }
 
     @Override
@@ -338,7 +368,7 @@ public class PostgresPdfJobQueue implements PdfJobQueue {
 
     @Override
     public int reclaimExpiredLeases(Instant now) {
-        Timestamp nowTs = Timestamp.from(now);
+        Timestamp nowTs = Timestamp.from(now.truncatedTo(ChronoUnit.MICROS));
         Integer total = txTemplate.execute(status -> {
             int requeued = jdbcTemplate.update(RECLAIM_TO_PENDING_SQL, nowTs, nowTs, nowTs);
             int deadLettered = jdbcTemplate.update(RECLAIM_TO_DLQ_SQL, nowTs, nowTs);
@@ -352,51 +382,67 @@ public class PostgresPdfJobQueue implements PdfJobQueue {
     }
 
     @Override
-    public void markReady(UUID jobId, String artifactKey, String etag, long sizeBytes) {
-        Timestamp nowTs = Timestamp.from(Instant.now());
-        int updated = jdbcTemplate.update(MARK_READY_SQL, artifactKey, etag, sizeBytes, nowTs, jobId);
+    public boolean markReady(UUID jobId, String workerId, String artifactKey, String etag, long sizeBytes) {
+        String safeWorkerId = requireWorkerId(workerId);
+        Timestamp nowTs = Timestamp.from(Instant.now().truncatedTo(ChronoUnit.MICROS));
+        int updated = jdbcTemplate.update(MARK_READY_SQL, artifactKey, etag, sizeBytes, nowTs, jobId, safeWorkerId);
         if (updated == 0) {
-            log.warn("markReady affected 0 rows for pdf_job id={} (lease may have expired or been reclaimed)", jobId);
+            log.warn("markReady affected 0 rows for pdf_job id={} workerId={} (lease expired, reclaimed, or owned by another worker)",
+                    jobId, safeWorkerId);
+            return false;
         }
+        return true;
     }
 
     @Override
-    public void markFailedOrDeadLetter(UUID jobId, String errorMessage, Instant now) {
+    public boolean markFailedOrDeadLetter(UUID jobId, String workerId, String errorMessage, Instant now) {
+        String safeWorkerId = requireWorkerId(workerId);
         String sanitized = sanitizeError(errorMessage);
-        Timestamp nowTs = Timestamp.from(now);
+        Instant truncatedNow = now.truncatedTo(ChronoUnit.MICROS);
+        Timestamp nowTs = Timestamp.from(truncatedNow);
         String selectSql = dialectDetector.isPostgres() ? SELECT_ATTEMPTS_SQL + " FOR UPDATE" : SELECT_ATTEMPTS_SQL;
 
-        txTemplate.executeWithoutResult(status -> {
+        Boolean updatedRow = txTemplate.execute(status -> {
             List<int[]> rows = jdbcTemplate.query(
                     selectSql,
                     (rs, rowNum) -> new int[]{rs.getInt("attempts"), rs.getInt("max_attempts")},
-                    jobId
+                    jobId,
+                    safeWorkerId
             );
             if (rows.isEmpty()) {
-                return;
+                log.warn("markFailedOrDeadLetter affected 0 rows for pdf_job id={} workerId={} (lease expired, reclaimed, or owned by another worker)",
+                        jobId, safeWorkerId);
+                return false;
             }
             int attempts = rows.get(0)[0];
             int maxAttempts = rows.get(0)[1];
             if (attempts >= maxAttempts) {
-                int updated = jdbcTemplate.update(MARK_DEAD_LETTER_SQL, sanitized, nowTs, jobId);
+                int updated = jdbcTemplate.update(MARK_DEAD_LETTER_SQL, sanitized, nowTs, jobId, safeWorkerId);
                 if (updated == 1) {
                     log.error("PDF job id={} moved to DEAD_LETTER after {} attempts: {}", jobId, attempts, sanitized);
+                    return true;
                 }
             } else {
-                Instant nextRunAt = computeNextRunAt(now, attempts);
+                Instant nextRunAt = computeNextRunAt(truncatedNow, attempts);
                 int updated = jdbcTemplate.update(
                         MARK_FAILED_SQL,
                         Timestamp.from(nextRunAt),
                         sanitized,
                         nowTs,
-                        jobId
+                        jobId,
+                        safeWorkerId
                 );
                 if (updated == 1) {
                     log.warn("PDF job id={} failed on attempt {}/{}; scheduled retry at {}",
                             jobId, attempts, maxAttempts, nextRunAt);
+                    return true;
                 }
             }
+            log.warn("markFailedOrDeadLetter affected 0 rows for pdf_job id={} workerId={} (lease expired, reclaimed, or owned by another worker)",
+                    jobId, safeWorkerId);
+            return false;
         });
+        return Boolean.TRUE.equals(updatedRow);
     }
 
     private Instant computeNextRunAt(Instant now, int attempts) {
@@ -412,6 +458,18 @@ public class PostgresPdfJobQueue implements PdfJobQueue {
     private Optional<PdfJob> findByKey(UUID tenantId, UUID invoiceId, long invoiceVersion) {
         List<PdfJob> rows = jdbcTemplate.query(SELECT_BY_KEY_SQL, ROW_MAPPER, tenantId, invoiceId, invoiceVersion);
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    private Optional<PdfJob> findByIdAndTenant(UUID jobId, UUID tenantId) {
+        List<PdfJob> rows = jdbcTemplate.query(SELECT_BY_ID_AND_TENANT_SQL, ROW_MAPPER, jobId, tenantId);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    private static String requireWorkerId(String workerId) {
+        if (workerId == null || workerId.isBlank()) {
+            throw new IllegalArgumentException("workerId must not be blank");
+        }
+        return truncate(workerId, 64);
     }
 
     private static PdfJob mapRow(ResultSet rs, int rowNum) throws SQLException {
