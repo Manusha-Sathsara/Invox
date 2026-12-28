@@ -10,8 +10,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ProblemDetail;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -21,14 +19,10 @@ import org.springframework.util.AntPathMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Enumeration;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -63,7 +57,7 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return matchesAny(resolvePath(request), properties.getPermitAllPaths());
+        return matchesAny(request, InvoxSecurityHttpSupport.resolvePath(request), properties.getPermitAllPaths());
     }
 
     @Override
@@ -72,7 +66,7 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain
     ) throws ServletException, IOException {
-        String path = resolvePath(request);
+        String path = InvoxSecurityHttpSupport.resolvePath(request);
 
         String rawApimToken;
         try {
@@ -91,13 +85,13 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
         }
 
         String sub = apimClaims.getSubject();
-        if (!hasText(sub)) {
+        if (!InvoxSecurityHttpSupport.hasText(sub)) {
             writeProblem(response, HttpStatus.UNAUTHORIZED, "Invalid gateway identity token subject", path);
             return;
         }
         String email = extractEmail(apimClaims);
 
-        if (matchesAny(path, properties.getIdentityOnlyPaths())) {
+        if (matchesAny(request, path, properties.getIdentityOnlyPaths())) {
             proceedIdentityOnly(request, response, filterChain, sub, email);
             return;
         }
@@ -193,29 +187,16 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
         }
     }
 
-    private String resolvePath(HttpServletRequest request) {
-        String servletPath = request.getServletPath();
-        if (hasText(servletPath)) {
-            return servletPath;
-        }
-        String requestUri = request.getRequestURI();
-        if (!hasText(requestUri)) {
-            return "/";
-        }
-        String contextPath = request.getContextPath();
-        if (hasText(contextPath) && requestUri.startsWith(contextPath)) {
-            String stripped = requestUri.substring(contextPath.length());
-            return stripped.isEmpty() ? "/" : stripped;
-        }
-        return requestUri;
-    }
-
-    private boolean matchesAny(String path, List<String> patterns) {
+    private boolean matchesAny(HttpServletRequest request, String path, List<String> patterns) {
         if (patterns == null || patterns.isEmpty() || containsUnsafePathSyntax(path)) {
             return false;
         }
+        String requestUri = request.getRequestURI();
+        if (requestUri != null && containsUnsafePathSyntax(requestUri)) {
+            return false;
+        }
         for (String pattern : patterns) {
-            if (hasText(pattern) && pathMatcher.match(pattern, path)) {
+            if (InvoxSecurityHttpSupport.hasText(pattern) && pathMatcher.match(pattern, path)) {
                 return true;
             }
         }
@@ -245,7 +226,7 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
             return null;
         }
         String value = values.nextElement();
-        if (values.hasMoreElements() || !hasText(value)) {
+        if (values.hasMoreElements() || !InvoxSecurityHttpSupport.hasText(value)) {
             throw new InvalidTokenHeaderException();
         }
         return value;
@@ -265,7 +246,7 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
 
     private static String extractStringClaim(JWTClaimsSet claims, String name) {
         Object value = claims.getClaim(name);
-        if (value instanceof String str && hasText(str)) {
+        if (value instanceof String str && InvoxSecurityHttpSupport.hasText(str)) {
             return str;
         }
         return null;
@@ -315,40 +296,7 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
         String correlationId = MDC.get(CorrelationIdFilter.MDC_KEY);
         log.debug("Authentication rejected [status={}, correlationId={}]: {}", status.value(), correlationId, detail);
 
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
-        problem.setTitle(status.getReasonPhrase());
-        if (hasText(path)) {
-            try {
-                problem.setInstance(URI.create(path));
-            } catch (IllegalArgumentException ignored) {
-                // Skip setting instance if the raw request path is not a valid URI.
-            }
-        }
-        if (hasText(correlationId)) {
-            problem.setProperty(CorrelationIdFilter.MDC_KEY, correlationId);
-        }
-
-        // Flatten into an RFC 7807 map so output stays flat even with a plain ObjectMapper lacking ProblemDetailJacksonMixin.
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("type", problem.getType().toString());
-        payload.put("title", problem.getTitle());
-        payload.put("status", problem.getStatus());
-        payload.put("detail", problem.getDetail());
-        if (problem.getInstance() != null) {
-            payload.put("instance", problem.getInstance().toString());
-        }
-        if (problem.getProperties() != null) {
-            payload.putAll(problem.getProperties());
-        }
-
-        response.setStatus(status.value());
-        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        objectMapper.writeValue(response.getOutputStream(), payload);
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
+        InvoxSecurityHttpSupport.writeProblem(objectMapper, response, status, detail, path);
     }
 
     private static final class InvalidTokenHeaderException extends RuntimeException {

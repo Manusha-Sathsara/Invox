@@ -13,7 +13,7 @@ if ([string]::IsNullOrWhiteSpace($env:DB_PASSWORD)) {
 $dbHost = if (-not [string]::IsNullOrWhiteSpace($env:DB_HOST)) { $env:DB_HOST } else { "localhost" }
 $dbPort = if (-not [string]::IsNullOrWhiteSpace($env:DB_PORT)) { $env:DB_PORT } else { "5432" }
 $dbName = if (-not [string]::IsNullOrWhiteSpace($env:DB_NAME)) { $env:DB_NAME } else { "invox_db" }
-$dbUser = if (-not [string]::IsNullOrWhiteSpace($env:DB_USER)) { $env:DB_USER } else { "postgres" }
+$dbUser = if (-not [string]::IsNullOrWhiteSpace($env:DB_USERNAME)) { $env:DB_USERNAME } else { "postgres" }
 
 Write-Host "`n[1/1] Resetting Local PostgreSQL Database ($dbName on ${dbHost}:${dbPort})..." -ForegroundColor Yellow
 

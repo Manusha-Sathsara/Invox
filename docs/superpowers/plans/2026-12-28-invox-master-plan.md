@@ -8,7 +8,7 @@
 
 ## Global Constraints
 - **Identity:** Asgardeo Free Tier org `invox` (`22172b67-301b-46c1-9e10-4f3cf63e79b5`, base URL `https://api.asgardeo.io/t/invox`, SPA client ID `ngkzdr_MqLyTWSyjV6kh4xyB29wa`). Presentation scopes only (`openid`, `profile`, `email`) in React SPA.
-- **Zero-trust Dual-Token:** APIM `X-JWT-Assertion` (identity) + `tenant-service` RS256 `X-Workspace-Token` (10–15 min TTL, `sub`, `tenant_id`, `role`, `perms`, `membership_ver`). Downstream services assert `workspaceToken.sub.equals(apimAssertion.sub)` offline, ignore/reject client-supplied `X-Tenant-Id` / `?tenant=` / body `tenantId`, and call `TenantContext.clear()` in `finally`.
+- **Zero-trust Dual-Token:** APIM `X-JWT-Assertion` (identity) + `tenant-service` RS256 `X-Workspace-Token` (10–15 min TTL, `sub`, `tenant_id`, `role`, optional/informational `perms`, `membership_ver`). `invox-common-security` always derives granted authorities strictly from the verified `role`. Downstream services assert `workspaceToken.sub.equals(apimAssertion.sub)` offline, ignore/reject client-supplied `X-Tenant-Id` / `?tenant=` / body `tenantId`, and call `TenantContext.clear()` in `finally`.
 - **Backend Platform:** Java `21` LTS target (built locally with JDK 23 via `--release 21` / `<maven.compiler.release>21</maven.compiler.release>`), Spring Boot `3.4.5` (pinned parent), `./mvnw` wrapper (no global `mvn`).
 - **Database:** Clean-slate PostgreSQL `invox_db` with per-service schemas (`tenant`, `customer`, `product`, `invoice`, `payment`, `notification`), Hibernate 6 `@TenantId` (`UUID tenant_id NOT NULL`), `ddl-auto: validate`, Flyway `V1__init.sql` per schema, single fixed currency per workspace in v1.
 - **Ports:** SPA `5173`, APIM Gateway `8243`/`8280`, APIM Portals `9443`, Postgres `5432`, `tenant` `8081`, `customer` `8082`, `product` `8083`, `invoice` `8084`, `payment` `8085`, `notification-pdf` `8086`.
@@ -25,10 +25,10 @@
 5. **Plan 5 (drafted after Plan 4 passes):** Phase 5 — Dockerfiles + Compose (`mailpit` + optional APIM), Kustomize K8s (`base`, `local`, `prod`) + `kubeconform`, GitHub Actions (`ci.yml`, `security.yml`, `deploy-azure.yml`), Azure scripts (`deploy`, `hibernate`, `warmup`, `teardown`), final `docs/scalability-and-concurrency.md`, `docs/azure-deployment-and-cost.md`, `README.md`.
 
 ## Cross-Phase Interface Contracts
-- `invox-common-security` produces: `InvoxSecurityAutoConfiguration`, `DualTokenAuthFilter`, `TenantContext`, `InvoxPrincipal`, `InvoxPermission`, `WorkspaceRole`, `JwtTokenVerifier`, `TenantIdentifierResolverImpl`, `GlobalProblemDetailAdvice`, `CorrelationIdFilter`.
+- `invox-common-security` produces: `InvoxSecurityAutoConfiguration`, `DualTokenAuthFilter`, `TenantContext`, `InvoxPrincipal`, `InvoxPermission`, `WorkspaceRole`, `RsaJwtVerifier`, `TenantIdentifierResolverImpl`, `GlobalProblemDetailAdvice`, `CorrelationIdFilter`.
 - HTTP Headers:
   - `Authorization: Bearer <asgardeo-access-token>` (client → APIM)
   - `X-JWT-Assertion: <apim-rs256-jwt>` (APIM → microservices; carries `sub`, `email`)
-  - `X-Workspace-Token: <tenant-service-rs256-jwt>` (client → APIM → microservices; carries `iss=invox-tenant-service`, `sub`, `tenant_id`, `role`, `perms`, `membership_ver`, `exp`)
+  - `X-Workspace-Token: <tenant-service-rs256-jwt>` (client → APIM → microservices; carries `iss=invox-tenant-service`, `sub`, `tenant_id`, `role`, optional/informational `perms` [`role` is authoritative], `membership_ver`, `exp`)
   - `X-Correlation-Id: <uuid>` (generated if absent, echoed on response + MDC)
   - `Idempotency-Key: <string>` (on payment recording & invoice creation/PDF triggers)

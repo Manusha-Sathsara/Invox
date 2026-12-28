@@ -366,6 +366,79 @@ class DualTokenAuthFilterTest {
     }
 
     @Test
+    void prefixMappedServletWithPathInfoTraversalDoesNotBypassAuth() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/actuator/health/../api/v1/invoices");
+        request.setServletPath("/actuator/health");
+        request.setPathInfo("/../api/v1/invoices");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AtomicBoolean invoked = new AtomicBoolean(false);
+        filter.doFilter(request, response, (req, res) -> invoked.set(true));
+
+        assertThat(invoked.get()).isFalse();
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertContextsAreCleared();
+    }
+
+    @Test
+    void unsafeRawRequestUriFailsClosedForPermitAllAndIdentityOnlyPaths() throws Exception {
+        List<String> unsafePermitAllUris = List.of(
+                "/actuator/health/readiness;jsessionid=x",
+                "/actuator/health/%2e%2e/api/v1/invoices",
+                "/actuator/health%2freadiness",
+                "/actuator/health%5creadiness"
+        );
+        for (String rawUri : unsafePermitAllUris) {
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", rawUri);
+            request.setServletPath("/actuator/health/readiness");
+            MockHttpServletResponse response = new MockHttpServletResponse();
+
+            AtomicBoolean invoked = new AtomicBoolean(false);
+            filter.doFilter(request, response, (req, res) -> invoked.set(true));
+
+            assertThat(invoked.get()).as("rawUri=%s", rawUri).isFalse();
+            assertThat(response.getStatus()).as("rawUri=%s", rawUri).isEqualTo(401);
+            assertContextsAreCleared();
+        }
+
+        String apimJwt = signApim("user-new", "newuser@invox.test", Instant.now().plusSeconds(300));
+        List<String> unsafeIdentityOnlyUris = List.of(
+                "/api/v1/tenants/register;jsessionid=x",
+                "/api/v1/tenants/register/%2e%2e/workspaces",
+                "/api/v1/tenants%2fregister",
+                "/api/v1/tenants%5cregister"
+        );
+        for (String rawUri : unsafeIdentityOnlyUris) {
+            MockHttpServletRequest request = new MockHttpServletRequest("POST", rawUri);
+            request.setServletPath("/api/v1/tenants/register");
+            request.addHeader(APIM_HEADER, apimJwt);
+            MockHttpServletResponse response = new MockHttpServletResponse();
+
+            AtomicBoolean invoked = new AtomicBoolean(false);
+            filter.doFilter(request, response, (req, res) -> invoked.set(true));
+
+            assertThat(invoked.get()).as("rawUri=%s", rawUri).isFalse();
+            assertThat(response.getStatus()).as("rawUri=%s", rawUri).isEqualTo(401);
+            assertContextsAreCleared();
+        }
+    }
+
+    @Test
+    void blankServletPathWithContextPathResolvesAgainstPermitAll() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/invox/actuator/health/readiness");
+        request.setContextPath("/invox");
+        request.setServletPath("");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AtomicBoolean invoked = new AtomicBoolean(false);
+        filter.doFilter(request, response, (req, res) -> invoked.set(true));
+
+        assertThat(invoked.get()).isTrue();
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertContextsAreCleared();
+    }
+
+    @Test
     void duplicateAuthorizationHeadersAreRejectedWith401() throws Exception {
         UUID tenantId = UUID.randomUUID();
         String apim1 = signApim("user-a", "alice@invox.test", Instant.now().plusSeconds(300));

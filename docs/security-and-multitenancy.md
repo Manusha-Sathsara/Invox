@@ -67,6 +67,8 @@ Because Asgardeo Free Tier does not include paid B2B sub-organization APIs or su
                                                       • Hibernate 6 @TenantId filters all queries by tenant_id
 ```
 
+> **Note:** The `perms` claim in `X-Workspace-Token` is optional and informational only; `invox-common-security` always derives granted authorities strictly from the verified `role`.
+
 ### Anti-Patterns Prevented
 - **No Client-Side Tenant Spoofing (IDOR Prevention):** Clients can never override `tenantId` via `X-Tenant-Id`, `?tenant=`, or request body fields. `TenantContext` is populated strictly from verified `X-Workspace-Token` paired with `X-JWT-Assertion`.
 - **No Cross-User Token Splicing:** `DualTokenAuthFilter` asserts `workspaceToken.sub.equals(apimAssertion.sub)` on every request; mismatching tokens return `403 Forbidden`.

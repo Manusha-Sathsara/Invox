@@ -1,9 +1,6 @@
 package com.invox.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -17,20 +14,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ProblemDetail;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-
-import java.io.IOException;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /**
  * Spring Boot auto-configuration wiring Invox dual-token zero-trust security,
@@ -92,7 +81,7 @@ public class InvoxSecurityAutoConfiguration {
         );
 
         String[] permitAll = properties.getPermitAllPaths().stream()
-                .filter(InvoxSecurityAutoConfiguration::hasText)
+                .filter(InvoxSecurityHttpSupport::hasText)
                 .toArray(String[]::new);
 
         return http
@@ -103,9 +92,19 @@ public class InvoxSecurityAutoConfiguration {
                 .logout(AbstractHttpConfigurer::disable)
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((request, response, authException) ->
-                                writeProblem(objectMapper, request, response, HttpStatus.UNAUTHORIZED, "Authentication required"))
+                                InvoxSecurityHttpSupport.writeProblem(
+                                        objectMapper,
+                                        response,
+                                        HttpStatus.UNAUTHORIZED,
+                                        "Authentication required",
+                                        InvoxSecurityHttpSupport.resolvePath(request)))
                         .accessDeniedHandler((request, response, accessDeniedException) ->
-                                writeProblem(objectMapper, request, response, HttpStatus.FORBIDDEN, "Access denied")))
+                                InvoxSecurityHttpSupport.writeProblem(
+                                        objectMapper,
+                                        response,
+                                        HttpStatus.FORBIDDEN,
+                                        "Access denied",
+                                        InvoxSecurityHttpSupport.resolvePath(request))))
                 .authorizeHttpRequests(auth -> {
                     if (permitAll.length > 0) {
                         auth.requestMatchers(permitAll).permitAll();
@@ -120,70 +119,6 @@ public class InvoxSecurityAutoConfiguration {
     @ConditionalOnMissingBean
     public GlobalProblemDetailAdvice globalProblemDetailAdvice() {
         return new GlobalProblemDetailAdvice();
-    }
-
-    private static void writeProblem(
-            ObjectMapper objectMapper,
-            HttpServletRequest request,
-            HttpServletResponse response,
-            HttpStatus status,
-            String detail
-    ) throws IOException {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
-        problem.setTitle(status.getReasonPhrase());
-
-        String path = resolvePath(request);
-        if (hasText(path)) {
-            try {
-                problem.setInstance(URI.create(path));
-            } catch (IllegalArgumentException ignored) {
-                // Skip setting instance if the raw request path is not a valid URI.
-            }
-        }
-
-        String correlationId = MDC.get(CorrelationIdFilter.MDC_KEY);
-        if (hasText(correlationId)) {
-            problem.setProperty(CorrelationIdFilter.MDC_KEY, correlationId);
-        }
-
-        // Flatten to an RFC 7807 map so output stays flat even with a plain ObjectMapper lacking ProblemDetailJacksonMixin.
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("type", problem.getType().toString());
-        payload.put("title", problem.getTitle());
-        payload.put("status", problem.getStatus());
-        payload.put("detail", problem.getDetail());
-        if (problem.getInstance() != null) {
-            payload.put("instance", problem.getInstance().toString());
-        }
-        if (problem.getProperties() != null) {
-            payload.putAll(problem.getProperties());
-        }
-
-        response.setStatus(status.value());
-        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        objectMapper.writeValue(response.getOutputStream(), payload);
-    }
-
-    private static String resolvePath(HttpServletRequest request) {
-        String servletPath = request.getServletPath();
-        if (hasText(servletPath)) {
-            return servletPath;
-        }
-        String requestUri = request.getRequestURI();
-        if (!hasText(requestUri)) {
-            return "/";
-        }
-        String contextPath = request.getContextPath();
-        if (hasText(contextPath) && requestUri.startsWith(contextPath)) {
-            String stripped = requestUri.substring(contextPath.length());
-            return stripped.isEmpty() ? "/" : stripped;
-        }
-        return requestUri;
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
     }
 
     @Configuration(proxyBeanMethods = false)
