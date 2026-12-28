@@ -1,598 +1,873 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { motion } from 'motion/react'
 import {
-  Settings, Users, Bell, Shield, CreditCard, Globe,
-  Building, Mail, Phone, Check, ChevronRight, UserPlus, RefreshCw, AlertCircle
+  Copy,
+  Mail,
+  Moon,
+  RefreshCw,
+  RotateCcw,
+  Sun,
+  Trash2,
+  UserPlus,
+  Lock,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { useApp } from '../context/AppContext'
-import { tenantApi } from '../services/tenantApi'
+import { pdfApi, tenantApi } from '../services/invoxApi'
+import { formatDateTime } from '../lib/format'
+import {
+  SUPPORTED_CURRENCIES,
+  type AuditLogResponse,
+  type EmailLogEntry,
+  type InvitationResponse,
+  type MemberResponse,
+  type PdfJob,
+  type WorkspaceDetail,
+  type WorkspaceRole,
+} from '../types'
+import {
+  Button,
+  Field,
+  Input,
+  Modal,
+  Pagination,
+  Select,
+  StatusDot,
+  Textarea,
+  formatStatusLabel,
+  statusTone,
+} from './UiPrimitives'
+import { SPRING_INDICATOR } from '../lib/motion'
 
-
-
-const SETTING_TABS = [
-  { id: 'company', label: 'Company', icon: Building },
-  { id: 'team', label: 'Team', icon: Users },
-  { id: 'notifications', label: 'Notifications', icon: Bell },
-  { id: 'billing', label: 'Billing', icon: CreditCard },
-  { id: 'security', label: 'Security', icon: Shield },
-]
-
-const NOTIF_ITEMS = [
-  { label: 'Invoice Paid', desc: 'When a customer marks an invoice as paid', defaultOn: true },
-  { label: 'Invoice Overdue', desc: 'When an invoice passes its due date', defaultOn: true },
-  { label: 'New Customer', desc: 'When a new customer is added to your workspace', defaultOn: false },
-  { label: 'Invoice Viewed', desc: 'When a customer opens a sent invoice', defaultOn: true },
-  { label: 'Team Changes', desc: 'When team members are added or roles change', defaultOn: false },
-]
-
-function NotifToggle({ label, desc, defaultOn, isDark }: { label: string; desc: string; defaultOn: boolean; isDark: boolean }) {
-  const [on, setOn] = useState(defaultOn)
-  return (
-    <div className={`flex items-center justify-between gap-4 p-3.5 rounded-xl border ${isDark ? 'border-white/[0.05]' : 'border-black/[0.05]'}`}>
-      <div className="min-w-0">
-        <p className={`text-sm ${isDark ? 'text-slate-200' : 'text-slate-800'}`} style={{ fontWeight: 600 }}>{label}</p>
-        <p className={`text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>{desc}</p>
-      </div>
-      <button
-        onClick={() => setOn(!on)}
-        className={`relative rounded-full transition-all flex items-center flex-shrink-0 ${on ? 'bg-indigo-500' : isDark ? 'bg-slate-700' : 'bg-slate-200'}`}
-        style={{ height: '22px', width: '40px' }}
-      >
-        <motion.span
-          animate={{ x: on ? 18 : 2 }}
-          className="absolute bg-white rounded-full shadow"
-          style={{ width: '18px', height: '18px' }}
-          transition={{ type: 'spring', stiffness: 500, damping: 35 }}
-        />
-      </button>
-    </div>
-  )
-}
-
-const ROLE_COLORS: Record<string, string> = {
-  Admin: 'text-indigo-500 bg-indigo-50 border-indigo-200/60 dark:text-indigo-400 dark:bg-indigo-900/30 dark:border-indigo-700/40',
-  Accountant: 'text-emerald-600 bg-emerald-50 border-emerald-200/60 dark:text-emerald-400 dark:bg-emerald-900/30 dark:border-emerald-700/40',
-  Viewer: 'text-slate-500 bg-slate-100 border-slate-200 dark:text-slate-400 dark:bg-slate-800/50 dark:border-slate-700/40',
-}
+type SettingsTab = 'workspace' | 'team' | 'audit' | 'queues' | 'appearance'
 
 export function SettingsView() {
-  const { isDark, currentUser, currentTenant, asgardeoToken } = useApp()
-  const [activeTab, setActiveTab] = useState('team')
-  const [companyName, setCompanyName] = useState(currentTenant?.name || 'Horizon Global')
-  const [companyEmail, setCompanyEmail] = useState('billing@horizon.invox.local')
-  const [companyPhone, setCompanyPhone] = useState('+1 415 123 4567')
-  const [companyAddress, setCompanyAddress] = useState('100 Silicon Way, Tech Park')
-  const [saved, setSaved] = useState(false)
+  const {
+    currentWorkspace,
+    currentUser,
+    isDark,
+    setDark,
+    can,
+    refreshWorkspaces,
+    signOut,
+  } = useApp()
+  const navigate = useNavigate()
+  const [tab, setTab] = useState<SettingsTab>('workspace')
 
-  const canEdit = currentUser.role === 'Admin'
+  // Workspace profile state
+  const [ws, setWs] = useState<WorkspaceDetail | null>(null)
+  const [wsSaving, setWsSaving] = useState(false)
 
-  const glass = isDark
-    ? 'bg-white/[0.04] backdrop-blur-xl border border-white/[0.08] shadow-xl'
-    : 'bg-white/70 backdrop-blur-xl border border-white shadow-xl shadow-black/5'
-
-  const inputClass = `w-full px-3 py-2.5 rounded-xl border text-sm outline-none transition-all ${
-    isDark
-      ? 'bg-white/[0.06] border-white/[0.08] text-slate-200 placeholder:text-slate-600 focus:border-indigo-500/50'
-      : 'bg-black/[0.03] border-black/[0.06] text-slate-700 placeholder:text-slate-400 focus:border-indigo-300'
-  } ${!canEdit ? 'opacity-60 cursor-not-allowed' : ''}`
-
-  const handleSave = () => {
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2200)
-  }
-
-  const [inviteModalOpen, setInviteModalOpen] = useState(false)
+  // Team state
+  const [members, setMembers] = useState<MemberResponse[]>([])
+  const [invites, setInvites] = useState<InvitationResponse[]>([])
+  const [inviteOpen, setInviteOpen] = useState(false)
   const [inviteEmail, setInviteEmail] = useState('')
-  const [inviteFirstName, setInviteFirstName] = useState('')
-  const [inviteLastName, setInviteLastName] = useState('')
-  const [inviteRole, setInviteRole] = useState<'ADMINISTRATOR' | 'ACCOUNTANT' | 'VIEWER'>('ACCOUNTANT')
-  const [inviteLoading, setInviteLoading] = useState(false)
-  const [inviteSuccess, setInviteSuccess] = useState('')
-  const [teamMembers, setTeamMembers] = useState<any[]>([])
-  const [loadingTeam, setLoadingTeam] = useState(false)
+  const [inviteRole, setInviteRole] = useState<Exclude<WorkspaceRole, 'OWNER'>>('ACCOUNTANT')
+  const [lastInviteUrl, setLastInviteUrl] = useState<string | null>(null)
+  const [transferTarget, setTransferTarget] = useState<MemberResponse | null>(null)
 
-  const tenantSlug = currentTenant?.slug || currentTenant?.id || 'horizon'
+  // Audit state
+  const [auditRows, setAuditRows] = useState<AuditLogResponse[]>([])
+  const [auditPage, setAuditPage] = useState(0)
+  const [auditTotalPages, setAuditTotalPages] = useState(0)
+  const [auditTotal, setAuditTotal] = useState(0)
+  const [auditAction, setAuditAction] = useState('')
 
-  const fetchTeam = async () => {
+  // Queues state
+  const [dlqJobs, setDlqJobs] = useState<PdfJob[]>([])
+  const [emailLogs, setEmailLogs] = useState<EmailLogEntry[]>([])
+
+  const loadWorkspace = useCallback(async () => {
     try {
-      setLoadingTeam(true)
-      const users = await tenantApi.getTenantUsers(asgardeoToken || undefined, tenantSlug)
-      if (users && users.length > 0) {
-        setTeamMembers(users.map((u: any) => ({
-          id: u.id,
-          name: `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email.split('@')[0],
-          email: u.email,
-          role: u.role === 'ADMINISTRATOR' ? 'Admin' : u.role === 'ACCOUNTANT' ? 'Accountant' : 'Viewer',
-          initials: `${u.firstName?.[0] || u.email[0]}${u.lastName?.[0] || ''}`.toUpperCase(),
-          color: u.role === 'ADMINISTRATOR' ? '#6366f1' : u.role === 'ACCOUNTANT' ? '#10b981' : '#8b5cf6',
-          active: u.active !== false
-        })))
-      } else {
-        // Show current user as the single admin member of this newly created tenant
-        setTeamMembers([
-          {
-            id: 'owner-1',
-            name: currentUser.name || 'Organization Admin',
-            email: currentUser.email || `admin@${tenantSlug}.invox.local`,
-            role: 'Admin',
-            initials: currentUser.initials || 'OA',
-            color: '#6366f1',
-            active: true
-          }
-        ])
-      }
-    } catch {
-      setTeamMembers([
-        {
-          id: 'owner-1',
-          name: currentUser.name || 'Organization Admin',
-          email: currentUser.email || `admin@${tenantSlug}.invox.local`,
-          role: 'Admin',
-          initials: currentUser.initials || 'OA',
-          color: '#6366f1',
-          active: true
-        }
-      ])
-    } finally {
-      setLoadingTeam(false)
+      const detail = await tenantApi.getCurrent()
+      setWs(detail)
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not load workspace settings')
     }
-  }
+  }, [])
+
+  const loadTeam = useCallback(async () => {
+    try {
+      const mRes = await tenantApi.listMembers({ page: 0, size: 100 })
+      setMembers(mRes?.content || [])
+      if (can('members:invite')) {
+        const iRes = await tenantApi.listInvitations()
+        setInvites(Array.isArray(iRes) ? iRes : [])
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not load team')
+    }
+  }, [can])
+
+  const loadAudit = useCallback(async () => {
+    if (!can('audit:read')) return
+    try {
+      const res = await tenantApi.listAuditLogs({
+        action: auditAction.trim() || undefined,
+        page: auditPage,
+        size: 20,
+      })
+      setAuditRows(res?.content || [])
+      setAuditTotalPages(res?.totalPages || 0)
+      setAuditTotal(res?.totalElements || 0)
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not load audit logs')
+    }
+  }, [can, auditAction, auditPage])
+
+  const loadQueues = useCallback(async () => {
+    try {
+      const [emails, dlq] = await Promise.all([
+        pdfApi.listEmails({ page: 0, size: 25 }),
+        can('settings:manage') ? pdfApi.listDlq() : Promise.resolve([]),
+      ])
+      setEmailLogs(emails?.content || [])
+      setDlqJobs(Array.isArray(dlq) ? dlq : [])
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not load queue logs')
+    }
+  }, [can])
 
   useEffect(() => {
-    fetchTeam()
-  }, [currentTenant?.id, currentTenant?.slug])
+    if (!currentWorkspace) return
+    if (tab === 'workspace') loadWorkspace()
+    if (tab === 'team') loadTeam()
+    if (tab === 'audit') loadAudit()
+    if (tab === 'queues') loadQueues()
+  }, [currentWorkspace?.id, tab, loadWorkspace, loadTeam, loadAudit, loadQueues])
 
-  const handleRoleChange = async (memberId: string, newRole: 'Admin' | 'Accountant' | 'Viewer') => {
-    if (!canEdit) return
-    const roleEnum = newRole === 'Admin' ? 'ADMINISTRATOR' : newRole === 'Accountant' ? 'ACCOUNTANT' : 'VIEWER'
-    try {
-      await tenantApi.updateUser(memberId, { role: roleEnum as any }, asgardeoToken || undefined, tenantSlug)
-    } catch {
-      // preview state update
-    }
-    setTeamMembers(prev => prev.map(m => m.id === memberId ? { ...m, role: newRole } : m))
-  }
+  if (!currentWorkspace) return null
 
-  const handleToggleStatus = async (memberId: string, currentActive: boolean) => {
-    if (!canEdit) return
-    try {
-      await tenantApi.toggleUserStatus(memberId, !currentActive, asgardeoToken || undefined, tenantSlug)
-    } catch {
-      // preview state update
-    }
-    setTeamMembers(prev => prev.map(m => m.id === memberId ? { ...m, active: !currentActive } : m))
-  }
+  const tabs: Array<{ id: SettingsTab; label: string; visible: boolean }> = [
+    { id: 'workspace', label: 'Workspace', visible: true },
+    { id: 'team', label: 'Team & roles', visible: true },
+    { id: 'audit', label: 'Audit log', visible: can('audit:read') },
+    { id: 'queues', label: 'PDF queue & email', visible: true },
+    { id: 'appearance', label: 'Appearance', visible: true },
+  ]
 
-  const handleRemoveMember = async (memberId: string) => {
-    if (!canEdit) return
-    if (!confirm('Are you sure you want to remove this user from your organization?')) return
-    try {
-      await tenantApi.removeUser(memberId, asgardeoToken || undefined, tenantSlug)
-    } catch {
-      // preview state update
-    }
-    setTeamMembers(prev => prev.filter(m => m.id !== memberId))
-  }
-
-  const [inviteError, setInviteError] = useState('')
-
-  const handleSendInvite = async (e: React.FormEvent) => {
+  const saveWorkspace = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!inviteEmail) return
-    setInviteLoading(true)
-    setInviteSuccess('')
-    setInviteError('')
+    if (!ws) return
+    setWsSaving(true)
     try {
-      const fName = inviteFirstName.trim() || inviteEmail.split('@')[0]
-      const lName = inviteLastName.trim() || 'Member'
-      await tenantApi.inviteUser({
-        email: inviteEmail.trim().toLowerCase(),
-        firstName: fName,
-        lastName: lName,
-        role: inviteRole,
-      }, asgardeoToken || undefined, tenantSlug)
-      setInviteSuccess(`Invitation dispatched to ${inviteEmail}!`)
-      await fetchTeam()
-      setTimeout(() => {
-        setInviteModalOpen(false)
-        setInviteEmail('')
-        setInviteFirstName('')
-        setInviteLastName('')
-        setInviteSuccess('')
-        setInviteError('')
-      }, 1500)
+      const updated = await tenantApi.updateCurrent({
+        name: ws.name,
+        currency: ws.currency,
+        defaultTaxRate: Number(ws.defaultTaxRate) || 0,
+        invoicePrefix: ws.invoicePrefix,
+        paymentTermsDays: Number(ws.paymentTermsDays) || 30,
+        taxId: ws.taxId || undefined,
+        address: ws.address || undefined,
+        logoUrl: ws.logoUrl || undefined,
+        bankInstructions: ws.bankInstructions || undefined,
+      })
+      setWs(updated)
+      await refreshWorkspaces()
+      toast.success('Workspace updated')
     } catch (err: any) {
-      setInviteError(err.message || 'Failed to send invitation')
+      toast.error(err?.message || 'Could not save settings')
     } finally {
-      setInviteLoading(false)
+      setWsSaving(false)
+    }
+  }
+
+  const handleInvite = async (e: React.FormEvent) => {
+    e.preventDefault()
+    try {
+      const created = await tenantApi.createInvitation({
+        email: inviteEmail.trim(),
+        role: inviteRole,
+      })
+      setLastInviteUrl(created.inviteUrl || null)
+      setInviteEmail('')
+      toast.success('Invitation created')
+      await loadTeam()
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not send invitation')
+    }
+  }
+
+  const handleCopy = (text: string) => {
+    navigator.clipboard?.writeText(text)
+    toast.success('Copied to clipboard')
+  }
+
+  const handleRoleChange = async (member: MemberResponse, role: WorkspaceRole) => {
+    try {
+      await tenantApi.updateMemberRole(member.id, role)
+      toast.success(`Updated role to ${role}`)
+      await loadTeam()
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not update role')
+    }
+  }
+
+  const handleTransferOwnership = async () => {
+    if (!transferTarget) return
+    try {
+      await tenantApi.transferOwnership(transferTarget.id)
+      toast.success(`Ownership transferred to ${transferTarget.email}`)
+      setTransferTarget(null)
+      await refreshWorkspaces()
+      await loadTeam()
+    } catch (err: any) {
+      toast.error(err?.message || 'Ownership transfer failed')
+    }
+  }
+
+  const handleDeleteWorkspace = async () => {
+    if (!window.confirm(`Delete workspace "${currentWorkspace.name}"? This cannot be undone easily.`)) return
+    try {
+      await tenantApi.deleteCurrent()
+      toast.success('Workspace deleted')
+      await refreshWorkspaces()
+      navigate('/register', { replace: true })
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not delete workspace')
+    }
+  }
+
+  const handleLeave = async () => {
+    if (!window.confirm(`Leave workspace "${currentWorkspace.name}"?`)) return
+    try {
+      await tenantApi.leaveWorkspace()
+      toast.success('Left workspace')
+      const next = await refreshWorkspaces()
+      navigate(next.length > 0 ? `/${next[0].slug}/dashboard` : '/register', { replace: true })
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not leave workspace')
     }
   }
 
   return (
-    <div className="space-y-4">
-      {/* Invite Modal */}
-      {inviteModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className={`w-full max-w-md rounded-2xl p-6 ${glass}`}
+    <div className="space-y-6">
+      {/* Tabs */}
+      <div className="flex items-center gap-1 border-b border-[var(--hairline)] overflow-x-auto">
+        {tabs
+          .filter((t) => t.visible)
+          .map((item) => {
+            const active = tab === item.id
+            return (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`relative h-10 px-3.5 text-[13px] whitespace-nowrap cursor-pointer transition-colors ${
+                  active
+                    ? 'text-[var(--text-primary)] font-medium'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {item.label}
+                {active && (
+                  <motion.span
+                    layoutId="settings-tab-line"
+                    transition={SPRING_INDICATOR}
+                    className="absolute inset-x-2 bottom-0 h-[2px] bg-[var(--accent)] rounded-full"
+                  />
+                )}
+              </button>
+            )
+          })}
+      </div>
+
+      {/* Tab 1: Workspace Profile */}
+      {tab === 'workspace' && ws && (
+        <div className="space-y-6 max-w-2xl">
+          <form
+            onSubmit={saveWorkspace}
+            className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] p-6 space-y-4"
           >
-            <h3 className={`text-lg font-bold mb-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>Invite Team Member</h3>
-            <p className={`text-xs mb-4 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Send an Asgardeo B2B organization invitation
-            </p>
-            <form onSubmit={handleSendInvite} className="space-y-3">
-              <div>
-                <label className={`text-xs font-semibold block mb-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Email Address</label>
-                <input
-                  type="email"
-                  placeholder="colleague@company.com"
-                  value={inviteEmail}
-                  onChange={e => setInviteEmail(e.target.value)}
-                  className={inputClass}
-                  required
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="Workspace name">
+                <Input
+                  disabled={!can('settings:manage')}
+                  value={ws.name}
+                  onChange={(e) => setWs({ ...ws, name: e.target.value })}
                 />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={`text-xs font-semibold block mb-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>First Name</label>
-                  <input
-                    type="text"
-                    placeholder="Jane"
-                    value={inviteFirstName}
-                    onChange={e => setInviteFirstName(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={`text-xs font-semibold block mb-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Last Name</label>
-                  <input
-                    type="text"
-                    placeholder="Doe"
-                    value={inviteLastName}
-                    onChange={e => setInviteLastName(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-              <div>
-                <label className={`text-xs font-semibold block mb-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Assigned Role</label>
-                <select
-                  value={inviteRole}
-                  onChange={e => setInviteRole(e.target.value as any)}
-                  className={inputClass}
+              </Field>
+              <Field
+                label="Currency"
+                hint={
+                  ws.hasIssuedInvoice ? (
+                    <span className="inline-flex items-center gap-1 text-[var(--warning)]">
+                      <Lock size={11} /> Locked
+                    </span>
+                  ) : (
+                    'Single currency'
+                  )
+                }
+              >
+                <Select
+                  disabled={!can('settings:manage') || ws.hasIssuedInvoice}
+                  value={ws.currency}
+                  onChange={(e) => setWs({ ...ws, currency: e.target.value })}
                 >
-                  <option value="ACCOUNTANT">Accountant (Invoices & Products)</option>
-                  <option value="ADMINISTRATOR">Administrator (Full Access)</option>
-                  <option value="VIEWER">Viewer (Read Only)</option>
-                </select>
-              </div>
+                  {SUPPORTED_CURRENCIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
 
-              {inviteError && (
-                <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl p-2.5">
-                  {inviteError}
-                </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Field label="Invoice prefix">
+                <Input
+                  disabled={!can('settings:manage')}
+                  className="font-mono-tabular uppercase"
+                  value={ws.invoicePrefix}
+                  onChange={(e) => setWs({ ...ws, invoicePrefix: e.target.value.toUpperCase() })}
+                />
+              </Field>
+              <Field label="Default tax %">
+                <Input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  max={100}
+                  disabled={!can('settings:manage')}
+                  className="font-mono-tabular"
+                  value={ws.defaultTaxRate}
+                  onChange={(e) => setWs({ ...ws, defaultTaxRate: Number(e.target.value) })}
+                />
+              </Field>
+              <Field label="Payment terms (days)">
+                <Input
+                  type="number"
+                  min={0}
+                  max={365}
+                  disabled={!can('settings:manage')}
+                  className="font-mono-tabular"
+                  value={ws.paymentTermsDays}
+                  onChange={(e) => setWs({ ...ws, paymentTermsDays: Number(e.target.value) })}
+                />
+              </Field>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="Tax / VAT ID">
+                <Input
+                  disabled={!can('settings:manage')}
+                  className="font-mono-tabular"
+                  value={ws.taxId || ''}
+                  onChange={(e) => setWs({ ...ws, taxId: e.target.value })}
+                />
+              </Field>
+              <Field label="Logo URL">
+                <Input
+                  disabled={!can('settings:manage')}
+                  placeholder="https://…"
+                  value={ws.logoUrl || ''}
+                  onChange={(e) => setWs({ ...ws, logoUrl: e.target.value })}
+                />
+              </Field>
+            </div>
+
+            <Field label="Business address">
+              <Textarea
+                disabled={!can('settings:manage')}
+                value={ws.address || ''}
+                onChange={(e) => setWs({ ...ws, address: e.target.value })}
+              />
+            </Field>
+
+            <Field label="Bank & payment instructions">
+              <Textarea
+                disabled={!can('settings:manage')}
+                value={ws.bankInstructions || ''}
+                onChange={(e) => setWs({ ...ws, bankInstructions: e.target.value })}
+              />
+            </Field>
+
+            {can('settings:manage') && (
+              <div className="flex justify-end pt-2">
+                <Button variant="accent" type="submit" disabled={wsSaving}>
+                  {wsSaving ? 'Saving…' : 'Save changes'}
+                </Button>
+              </div>
+            )}
+          </form>
+
+          <div className="rounded-[14px] border border-[var(--negative)]/25 bg-[var(--bg-surface)] p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-[14px] font-medium text-[var(--text-primary)]">Workspace access</h3>
+              <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                Leave this workspace, or delete it if you are an owner.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={handleLeave}>
+                Leave workspace
+              </Button>
+              {can('workspace:delete') && (
+                <Button variant="danger" size="sm" onClick={handleDeleteWorkspace}>
+                  <Trash2 size={14} strokeWidth={1.5} />
+                  Delete
+                </Button>
               )}
-
-              {inviteSuccess && (
-                <p className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-2.5">
-                  {inviteSuccess}
-                </p>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setInviteModalOpen(false)}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold ${isDark ? 'text-slate-400 hover:bg-white/5' : 'text-slate-600 hover:bg-black/5'}`}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={inviteLoading}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-white shadow-lg shadow-indigo-500/25"
-                  style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}
-                >
-                  {inviteLoading ? 'Sending...' : 'Send Invitation'}
-                </button>
-              </div>
-            </form>
-          </motion.div>
+            </div>
+          </div>
         </div>
       )}
 
-      <div>
-        <h1 className={`text-xl ${isDark ? 'text-white' : 'text-slate-900'}`} style={{ fontWeight: 700, letterSpacing: '-0.03em' }}>
-          Team & Settings
-        </h1>
-        <p className={`text-sm ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>Manage your workspace, team, and preferences</p>
-      </div>
+      {/* Tab 2: Team & Full RBAC Lifecycle */}
+      {tab === 'team' && (
+        <div className="space-y-6">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-[13px] text-[var(--text-secondary)]">
+              <span className="font-mono-tabular text-[var(--text-primary)]">{members.length}</span> members
+            </p>
+            {can('members:invite') && (
+              <Button
+                variant="accent"
+                size="sm"
+                onClick={() => { setLastInviteUrl(null); setInviteOpen(true) }}
+              >
+                <UserPlus size={14} strokeWidth={1.5} />
+                Invite member
+              </Button>
+            )}
+          </div>
 
-      <div className="flex flex-col lg:flex-row gap-4">
-        {/* Tabs — horizontal scroll on mobile, vertical sidebar on lg+ */}
-        <div className={`${glass} rounded-2xl p-3 lg:w-52 flex-shrink-0`}>
-          <nav className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible pb-1 lg:pb-0">
-            {SETTING_TABS.map((tab) => {
-              const Icon = tab.icon
-              const isActive = activeTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`relative flex-shrink-0 flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm transition-all ${
-                    isActive
-                      ? isDark
-                        ? 'text-indigo-300 bg-indigo-900/30 border border-indigo-700/30'
-                        : 'text-indigo-700 bg-indigo-50 border border-indigo-100'
-                      : isDark
-                        ? 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.05]'
-                        : 'text-slate-500 hover:text-slate-800 hover:bg-black/[0.04]'
-                  }`}
-                  style={{ fontWeight: isActive ? 600 : 400 }}
-                >
-                  <Icon size={16} className={isActive ? isDark ? 'text-indigo-400' : 'text-indigo-600' : ''} />
-                  {tab.label}
-                  {isActive && (
-                    <ChevronRight size={14} className="ml-auto" />
-                  )}
-                </button>
-              )
-            })}
-          </nav>
-        </div>
+          <div className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-[13px]">
+                <thead>
+                  <tr className="text-left text-[12px] text-[var(--text-muted)] border-b border-[var(--hairline)]">
+                    <th className="px-4 py-3 font-medium">Member</th>
+                    <th className="px-4 py-3 font-medium">Role</th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {members.map((m) => {
+                    const isSelf = m.userSub === currentUser?.sub
+                    const isOwner = m.role === 'OWNER'
+                    const canManageRow =
+                      can('members:manage') && m.status !== 'REMOVED' && (!isOwner || can('ownership:transfer'))
 
-        {/* Content */}
-        <div className="flex-1">
-          {activeTab === 'company' && (
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              className={`${glass} rounded-2xl p-5`}
-            >
-              <div className="flex items-center justify-between mb-5">
-                <div className="flex items-center gap-2">
-                  <Building size={16} className={isDark ? 'text-indigo-400' : 'text-indigo-600'} />
-                  <h2 className={`text-sm ${isDark ? 'text-slate-200' : 'text-slate-800'}`} style={{ fontWeight: 700 }}>Company Information</h2>
-                </div>
-                {!canEdit && (
-                  <span className={`text-xs px-2.5 py-1 rounded-full border ${isDark ? 'text-amber-400 bg-amber-900/20 border-amber-700/30' : 'text-amber-700 bg-amber-50 border-amber-200'}`} style={{ fontWeight: 600 }}>
-                    View Only
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className={`text-xs mb-1.5 block ${isDark ? 'text-slate-400' : 'text-slate-500'}`} style={{ fontWeight: 600 }}>Company Name</label>
-                  <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} disabled={!canEdit} className={inputClass} />
-                </div>
-                <div>
-                  <label className={`text-xs mb-1.5 block ${isDark ? 'text-slate-400' : 'text-slate-500'}`} style={{ fontWeight: 600 }}>Billing Email</label>
-                  <div className="relative">
-                    <Mail size={14} className={`absolute left-3 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
-                    <input value={companyEmail} onChange={(e) => setCompanyEmail(e.target.value)} disabled={!canEdit} className={`${inputClass} pl-9`} />
-                  </div>
-                </div>
-                <div>
-                  <label className={`text-xs mb-1.5 block ${isDark ? 'text-slate-400' : 'text-slate-500'}`} style={{ fontWeight: 600 }}>Phone</label>
-                  <div className="relative">
-                    <Phone size={14} className={`absolute left-3 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
-                    <input value={companyPhone} onChange={(e) => setCompanyPhone(e.target.value)} disabled={!canEdit} className={`${inputClass} pl-9`} />
-                  </div>
-                </div>
-                <div>
-                  <label className={`text-xs mb-1.5 block ${isDark ? 'text-slate-400' : 'text-slate-500'}`} style={{ fontWeight: 600 }}>Address</label>
-                  <div className="relative">
-                    <Globe size={14} className={`absolute left-3 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
-                    <input value={companyAddress} onChange={(e) => setCompanyAddress(e.target.value)} disabled={!canEdit} className={`${inputClass} pl-9`} />
-                  </div>
-                </div>
-              </div>
-
-              {canEdit && (
-                <div className="mt-5 flex justify-end">
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.97 }}
-                    onClick={handleSave}
-                    className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm transition-all ${
-                      saved
-                        ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/25'
-                        : 'text-white shadow-lg shadow-indigo-500/25'
-                    }`}
-                    style={{
-                      background: saved ? undefined : 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                      fontWeight: 600,
-                    }}
-                  >
-                    {saved && <Check size={15} />}
-                    {saved ? 'Saved!' : 'Save Changes'}
-                  </motion.button>
-                </div>
-              )}
-            </motion.div>
-          )}
-
-          {activeTab === 'team' && (
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              className={`${glass} rounded-2xl p-5`}
-            >
-              <div className="flex items-center justify-between mb-5">
-                <div className="flex items-center gap-2">
-                  <Users size={16} className={isDark ? 'text-indigo-400' : 'text-indigo-600'} />
-                  <h2 className={`text-sm ${isDark ? 'text-slate-200' : 'text-slate-800'}`} style={{ fontWeight: 700 }}>Team Members</h2>
-                </div>
-                {canEdit && (
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.97 }}
-                    onClick={() => setInviteModalOpen(true)}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs text-white shadow-lg shadow-indigo-500/25"
-                    style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', fontWeight: 600 }}
-                  >
-                    Invite Member
-                  </motion.button>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                {teamMembers.map((member, i) => {
-                  const isSelf = member.id === currentUser.id || member.email?.toLowerCase() === currentUser.email?.toLowerCase()
-                  const isOwner = member.email?.toLowerCase() === currentTenant?.adminEmail?.toLowerCase() || (isSelf && member.role === 'Admin' && teamMembers.length === 1)
-                  return (
-                    <motion.div
-                      key={member.id}
-                      initial={{ opacity: 0, x: -8 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.06 }}
-                      className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border transition-colors ${
-                        member.active === false ? 'opacity-50 ' : ''
-                      }${
-                        isDark
-                          ? 'border-white/[0.05] hover:bg-white/[0.03]'
-                          : 'border-black/[0.05] hover:bg-black/[0.02]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div
-                          className="w-9 h-9 rounded-full flex items-center justify-center text-white text-xs flex-shrink-0 shadow"
-                          style={{ background: member.color, fontWeight: 800 }}
-                        >
-                          {member.initials}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <p className={`text-sm ${isDark ? 'text-slate-200' : 'text-slate-800'}`} style={{ fontWeight: 600 }}>
-                              {member.name}
-                            </p>
-                            {isOwner && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-semibold">
-                                Owner
-                              </span>
+                    return (
+                      <tr key={m.id} className="border-b last:border-b-0 border-[var(--hairline)]">
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[var(--text-primary)]">
+                            {m.displayName || m.email} {isSelf && <span className="text-[11px] text-[var(--text-muted)]">(you)</span>}
+                          </p>
+                          <p className="font-mono-tabular text-[12px] text-[var(--text-muted)]">{m.email}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          {canManageRow && !isOwner ? (
+                            <Select
+                              className="w-36 h-8"
+                              value={m.role}
+                              onChange={(e) => handleRoleChange(m, e.target.value as WorkspaceRole)}
+                            >
+                              <option value="ADMIN">Admin</option>
+                              <option value="ACCOUNTANT">Accountant</option>
+                              <option value="VIEWER">Viewer</option>
+                            </Select>
+                          ) : (
+                            <span className="font-mono-tabular text-[12px] text-[var(--text-primary)]">
+                              {m.role}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusDot tone={statusTone(m.status)} label={formatStatusLabel(m.status)} />
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {can('ownership:transfer') && !isOwner && m.status === 'ACTIVE' && (
+                              <Button variant="ghost" size="sm" onClick={() => setTransferTarget(m)}>
+                                Make owner
+                              </Button>
                             )}
-                            {isSelf && !isOwner && (
-                              <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${isDark ? 'bg-indigo-900/50 text-indigo-400' : 'bg-indigo-50 text-indigo-600'}`}>
-                                You
-                              </span>
+                            {canManageRow && !isSelf && m.status === 'ACTIVE' && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  try {
+                                    await tenantApi.suspendMember(m.id)
+                                    toast.success('Member suspended')
+                                    await loadTeam()
+                                  } catch (err: any) {
+                                    toast.error(err?.message || 'Failed')
+                                  }
+                                }}
+                              >
+                                Suspend
+                              </Button>
                             )}
-                            {member.active === false && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-red-500/10 text-red-400 border border-red-500/20 font-semibold">
-                                Suspended
-                              </span>
+                            {canManageRow && m.status === 'SUSPENDED' && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  try {
+                                    await tenantApi.reactivateMember(m.id)
+                                    toast.success('Member reactivated')
+                                    await loadTeam()
+                                  } catch (err: any) {
+                                    toast.error(err?.message || 'Failed')
+                                  }
+                                }}
+                              >
+                                Reactivate
+                              </Button>
+                            )}
+                            {canManageRow && !isSelf && (
+                              <button
+                                onClick={async () => {
+                                  if (!window.confirm(`Remove ${m.email}?`)) return
+                                  try {
+                                    await tenantApi.removeMember(m.id)
+                                    toast.success('Member removed')
+                                    await loadTeam()
+                                  } catch (err: any) {
+                                    toast.error(err?.message || 'Failed')
+                                  }
+                                }}
+                                className="w-7 h-7 rounded-[6px] inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--negative)] hover:bg-[var(--negative-soft)] cursor-pointer"
+                                title="Remove member"
+                              >
+                                <Trash2 size={14} strokeWidth={1.5} />
+                              </button>
                             )}
                           </div>
-                          <p className={`text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>{member.email}</p>
-                        </div>
-                      </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
 
-                      <div className="flex items-center gap-2 self-end sm:self-auto">
-                        {canEdit && !isOwner && !isSelf ? (
-                          <>
-                            {/* Role Selector */}
-                            <select
-                              value={member.role}
-                              onChange={(e) => handleRoleChange(member.id, e.target.value as any)}
-                              className={`text-xs px-2.5 py-1 rounded-lg border outline-none cursor-pointer ${
-                                isDark
-                                  ? 'bg-slate-900 border-white/[0.1] text-slate-200'
-                                  : 'bg-white border-black/[0.1] text-slate-700'
-                              }`}
-                            >
-                              <option value="Admin">Admin</option>
-                              <option value="Accountant">Accountant</option>
-                              <option value="Viewer">Viewer</option>
-                            </select>
-
-                            {/* Suspend / Activate Toggle */}
-                            <button
-                              onClick={() => handleToggleStatus(member.id, member.active !== false)}
-                              className={`text-xs px-2.5 py-1 rounded-lg border transition-colors ${
-                                member.active === false
-                                  ? 'border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10'
-                                  : isDark
-                                    ? 'border-white/[0.08] text-slate-400 hover:bg-white/[0.05]'
-                                    : 'border-black/[0.08] text-slate-500 hover:bg-black/[0.03]'
-                              }`}
-                            >
-                              {member.active === false ? 'Activate' : 'Suspend'}
-                            </button>
-
-                            {/* Remove Member */}
-                            <button
-                              onClick={() => handleRemoveMember(member.id)}
-                              className="text-xs px-2.5 py-1 rounded-lg border border-red-500/20 text-red-400 hover:bg-red-500/10 transition-colors"
-                            >
-                              Remove
-                            </button>
-                          </>
-                        ) : (
-                          <span className={`text-[11px] px-2.5 py-1 rounded-full border ${ROLE_COLORS[member.role] || ROLE_COLORS.Viewer}`} style={{ fontWeight: 600 }}>
-                            {member.role}
-                          </span>
-                        )}
-                      </div>
-                    </motion.div>
-                  )
-                })}
+          {can('members:invite') && invites.length > 0 && (
+            <div className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[var(--hairline)] text-[13px] font-medium text-[var(--text-primary)]">
+                Invitations
               </div>
-
-              <div className={`mt-4 pt-4 border-t text-xs ${isDark ? 'border-white/[0.05] text-slate-500' : 'border-black/[0.05] text-slate-400'}`}>
-                <p>Role permissions: <span className="font-semibold text-indigo-500">Admin</span> — full access · <span className="font-semibold text-emerald-500">Accountant</span> — create & edit · <span className="font-semibold">Viewer</span> — read only</p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-[13px]">
+                  <tbody>
+                    {invites.map((inv) => (
+                      <tr key={inv.id} className="border-b last:border-b-0 border-[var(--hairline)]">
+                        <td className="px-4 py-3 font-mono-tabular text-[12px] text-[var(--text-primary)]">
+                          {inv.email}
+                        </td>
+                        <td className="px-4 py-3 font-mono-tabular text-[12px] text-[var(--text-muted)]">
+                          {inv.role}
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusDot tone={statusTone(inv.status)} label={formatStatusLabel(inv.status)} />
+                        </td>
+                        <td className="px-4 py-3 font-mono-tabular text-[12px] text-[var(--text-muted)]">
+                          Expires {formatDateTime(inv.expiresAt)}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {inv.status === 'INVITED' && (
+                            <div className="inline-flex items-center gap-1.5">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  try {
+                                    const updated = await tenantApi.resendInvitation(inv.id)
+                                    if (updated.inviteUrl) handleCopy(updated.inviteUrl)
+                                    else toast.success('Invitation resent')
+                                    await loadTeam()
+                                  } catch (err: any) {
+                                    toast.error(err?.message || 'Could not resend')
+                                  }
+                                }}
+                              >
+                                <RefreshCw size={13} strokeWidth={1.5} />
+                                Resend
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  try {
+                                    await tenantApi.revokeInvitation(inv.id)
+                                    toast.success('Invitation revoked')
+                                    await loadTeam()
+                                  } catch (err: any) {
+                                    toast.error(err?.message || 'Could not revoke')
+                                  }
+                                }}
+                              >
+                                Revoke
+                              </Button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </motion.div>
-          )}
-
-          {activeTab === 'notifications' && (
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              className={`${glass} rounded-2xl p-5`}
-            >
-              <div className="flex items-center gap-2 mb-5">
-                <Bell size={16} className={isDark ? 'text-indigo-400' : 'text-indigo-600'} />
-                <h2 className={`text-sm ${isDark ? 'text-slate-200' : 'text-slate-800'}`} style={{ fontWeight: 700 }}>Notification Preferences</h2>
-              </div>
-              <div className="space-y-3">
-                {NOTIF_ITEMS.map((item, i) => (
-                  <NotifToggle key={i} label={item.label} desc={item.desc} defaultOn={item.defaultOn} isDark={isDark} />
-                ))}
-              </div>
-            </motion.div>
-          )}
-
-          {(activeTab === 'billing' || activeTab === 'security') && (
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              className={`${glass} rounded-2xl p-10 text-center`}
-            >
-              <div className={`w-14 h-14 rounded-2xl mx-auto mb-4 flex items-center justify-center ${isDark ? 'bg-white/[0.06]' : 'bg-indigo-50'}`}>
-                {activeTab === 'billing'
-                  ? <CreditCard size={24} className={isDark ? 'text-indigo-400' : 'text-indigo-600'} />
-                  : <Shield size={24} className={isDark ? 'text-indigo-400' : 'text-indigo-600'} />}
-              </div>
-              <h3 className={`text-sm mb-2 ${isDark ? 'text-slate-200' : 'text-slate-800'}`} style={{ fontWeight: 700 }}>
-                {activeTab === 'billing' ? 'Billing & Subscription' : 'Security Settings'}
-              </h3>
-              <p className={`text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
-                {activeTab === 'billing'
-                  ? 'Manage your subscription plan, payment methods, and billing history.'
-                  : 'Configure two-factor authentication, API keys, and audit logs.'}
-              </p>
-              <button
-                className="mt-5 px-5 py-2.5 rounded-xl text-sm text-white shadow-lg shadow-indigo-500/25"
-                style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', fontWeight: 600 }}
-              >
-                {activeTab === 'billing' ? 'Manage Billing' : 'Security Center'}
-              </button>
-            </motion.div>
+            </div>
           )}
         </div>
-      </div>
+      )}
+
+      {/* Tab 3: Immutable Audit Log */}
+      {tab === 'audit' && can('audit:read') && (
+        <div className="space-y-4">
+          <Input
+            placeholder="Filter by action (e.g. MEMBER_ROLE_CHANGED)"
+            className="max-w-sm font-mono-tabular"
+            value={auditAction}
+            onChange={(e) => { setAuditAction(e.target.value); setAuditPage(0) }}
+          />
+          <div className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-[13px]">
+                <thead>
+                  <tr className="text-left text-[12px] text-[var(--text-muted)] border-b border-[var(--hairline)]">
+                    <th className="px-4 py-3 font-medium">Time</th>
+                    <th className="px-4 py-3 font-medium">Action</th>
+                    <th className="px-4 py-3 font-medium">Actor</th>
+                    <th className="px-4 py-3 font-medium">Target</th>
+                    <th className="px-4 py-3 font-medium">Correlation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-[var(--text-muted)]">
+                        No audit entries found.
+                      </td>
+                    </tr>
+                  ) : (
+                    auditRows.map((entry) => (
+                      <tr key={entry.id} className="border-b last:border-b-0 border-[var(--hairline)]">
+                        <td className="px-4 py-3 font-mono-tabular text-[12px] text-[var(--text-muted)] whitespace-nowrap">
+                          {formatDateTime(entry.createdAt)}
+                        </td>
+                        <td className="px-4 py-3 font-mono-tabular text-[12px] text-[var(--text-primary)]">
+                          {entry.action}
+                        </td>
+                        <td className="px-4 py-3 text-[var(--text-secondary)]">
+                          {entry.actorEmail || entry.actorSub}
+                        </td>
+                        <td className="px-4 py-3 font-mono-tabular text-[12px] text-[var(--text-muted)]">
+                          {entry.targetType}
+                        </td>
+                        <td className="px-4 py-3 font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                          {entry.correlationId ? entry.correlationId.slice(0, 8) : '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <Pagination page={auditPage} totalPages={auditTotalPages} totalElements={auditTotal} onPageChange={setAuditPage} />
+          </div>
+        </div>
+      )}
+
+      {/* Tab 4: PDF Queue DLQ & Email Outbox */}
+      {tab === 'queues' && (
+        <div className="space-y-6">
+          {can('settings:manage') && (
+            <div className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[var(--hairline)] flex items-center justify-between">
+                <h3 className="text-[14px] font-medium text-[var(--text-primary)]">PDF dead-letter queue</h3>
+                <Button variant="ghost" size="sm" onClick={loadQueues}>
+                  <RefreshCw size={13} strokeWidth={1.5} />
+                  Refresh
+                </Button>
+              </div>
+              {dlqJobs.length === 0 ? (
+                <p className="px-4 py-6 text-[13px] text-[var(--text-muted)] text-center">
+                  No failed PDF jobs.
+                </p>
+              ) : (
+                <table className="w-full text-[13px]">
+                  <tbody>
+                    {dlqJobs.map((j) => (
+                      <tr key={j.jobId} className="border-b last:border-b-0 border-[var(--hairline)]">
+                        <td className="px-4 py-3 font-mono-tabular text-[12px]">{j.invoiceId.slice(0, 8)}</td>
+                        <td className="px-4 py-3 text-[var(--negative)] text-[12px]">{j.lastError || 'Max attempts exceeded'}</td>
+                        <td className="px-4 py-3 text-right">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={async () => {
+                              try {
+                                await pdfApi.retryDlq(j.jobId)
+                                toast.success('Job re-queued')
+                                await loadQueues()
+                              } catch (err: any) {
+                                toast.error(err?.message || 'Retry failed')
+                              }
+                            }}
+                          >
+                            <RotateCcw size={13} strokeWidth={1.5} />
+                            Retry
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] overflow-hidden">
+            <div className="px-4 py-3 border-b border-[var(--hairline)] flex items-center gap-2 text-[14px] font-medium text-[var(--text-primary)]">
+              <Mail size={15} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+              Email delivery log
+            </div>
+            {emailLogs.length === 0 ? (
+              <p className="px-4 py-6 text-[13px] text-[var(--text-muted)] text-center">
+                No queued emails yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-[13px]">
+                  <tbody>
+                    {emailLogs.map((e) => (
+                      <tr key={e.id} className="border-b last:border-b-0 border-[var(--hairline)]">
+                        <td className="px-4 py-3 font-mono-tabular text-[12px] text-[var(--text-primary)]">{e.recipientEmail}</td>
+                        <td className="px-4 py-3 text-[var(--text-secondary)]">{e.subject}</td>
+                        <td className="px-4 py-3"><StatusDot tone={statusTone(e.status)} label={formatStatusLabel(e.status)} /></td>
+                        <td className="px-4 py-3 font-mono-tabular text-[12px] text-[var(--text-muted)]">{formatDateTime(e.createdAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 5: Appearance */}
+      {tab === 'appearance' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
+          {[
+            { dark: false, label: 'Ivory light', desc: 'Warm paper canvas with burnt amber accents', icon: Sun, previewBg: '#FAF8F4', previewCard: '#FFFFFF', previewAccent: '#C84E06' },
+            { dark: true, label: 'Obsidian dark', desc: 'Matte carbon surfaces with ember amber accents', icon: Moon, previewBg: '#0B0B0C', previewCard: '#121214', previewAccent: '#FF7300' },
+          ].map((opt) => {
+            const Icon = opt.icon
+            const selected = isDark === opt.dark
+            return (
+              <button
+                key={opt.label}
+                onClick={() => setDark(opt.dark)}
+                className={`text-left rounded-[14px] border p-4 transition-colors cursor-pointer space-y-3 ${
+                  selected
+                    ? 'border-[var(--accent)] bg-[var(--bg-surface)]'
+                    : 'border-[var(--hairline)] bg-[var(--bg-surface)] hover:border-[var(--hairline-strong)]'
+                }`}
+              >
+                <div
+                  className="h-20 rounded-[10px] p-3 flex items-end justify-between border border-black/10"
+                  style={{ background: opt.previewBg }}
+                >
+                  <div className="w-16 h-8 rounded-[6px]" style={{ background: opt.previewCard }} />
+                  <div className="w-6 h-6 rounded-full" style={{ background: opt.previewAccent }} />
+                </div>
+                <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--text-primary)]">
+                  <Icon size={15} strokeWidth={1.5} />
+                  {opt.label}
+                </div>
+                <p className="text-[12px] text-[var(--text-secondary)]">{opt.desc}</p>
+              </button>
+            )
+          })}
+          <div className="sm:col-span-2 pt-2">
+            <Button variant="ghost" size="sm" onClick={signOut}>
+              Sign out
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Invite Modal */}
+      <Modal
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        title="Invite team member"
+        description="Creates an expiring 7-day invite link tied to their verified Asgardeo email."
+        footer={
+          lastInviteUrl ? (
+            <Button variant="primary" onClick={() => setInviteOpen(false)}>Done</Button>
+          ) : (
+            <>
+              <Button variant="secondary" onClick={() => setInviteOpen(false)}>Cancel</Button>
+              <Button variant="accent" type="submit" form="invite-member-form">Create invite</Button>
+            </>
+          )
+        }
+      >
+        {lastInviteUrl ? (
+          <div className="space-y-3">
+            <p className="text-[13px] text-[var(--text-secondary)]">
+              Copy this one-time link (only shown once — tokens are SHA-256 hashed on the server):
+            </p>
+            <div className="flex items-center gap-2">
+              <Input readOnly className="font-mono-tabular text-[12px]" value={lastInviteUrl} />
+              <Button variant="secondary" onClick={() => handleCopy(lastInviteUrl)}>
+                <Copy size={14} strokeWidth={1.5} />
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <form id="invite-member-form" onSubmit={handleInvite} className="space-y-4">
+            <Field label="Email address">
+              <Input
+                type="email"
+                required
+                placeholder="teammate@company.com"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+              />
+            </Field>
+            <Field label="Role">
+              <Select
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as Exclude<WorkspaceRole, 'OWNER'>)}
+              >
+                <option value="ADMIN">Admin</option>
+                <option value="ACCOUNTANT">Accountant</option>
+                <option value="VIEWER">Viewer</option>
+              </Select>
+            </Field>
+          </form>
+        )}
+      </Modal>
+
+      {/* Transfer Ownership Modal */}
+      <Modal
+        open={Boolean(transferTarget)}
+        onClose={() => setTransferTarget(null)}
+        title="Transfer ownership"
+        description={
+          transferTarget
+            ? `Promote ${transferTarget.email} to Owner and step down to Admin.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setTransferTarget(null)}>Cancel</Button>
+            <Button variant="danger" onClick={handleTransferOwnership}>Confirm transfer</Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-[var(--text-secondary)]">
+          This runs atomically under a workspace row lock. Both workspace tokens rotate immediately on next refresh.
+        </p>
+      </Modal>
     </div>
   )
 }

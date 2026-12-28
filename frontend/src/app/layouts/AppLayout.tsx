@@ -1,164 +1,244 @@
-import { useState, useEffect } from 'react'
-import { Outlet, useNavigate, useLocation, useParams } from 'react-router'
-import { motion, AnimatePresence } from 'motion/react'
+import { useEffect, useState } from 'react'
+import { Outlet, useLocation, useNavigate, useParams } from 'react-router'
+import { AnimatePresence, motion } from 'motion/react'
+import { Building2, LogOut, Mail, Plus, RefreshCw } from 'lucide-react'
+import { toast } from 'sonner'
 import { useApp } from '../context/AppContext'
-import { Sidebar } from '../components/Sidebar'
+import { tenantApi } from '../services/invoxApi'
+import { Sidebar, type NavSection } from '../components/Sidebar'
 import { TopBar } from '../components/TopBar'
-import { Building2, Plus, LogOut } from 'lucide-react'
-import type { ViewType } from '../App'
+import { CommandPalette } from '../components/CommandPalette'
+import { Button, EmptyState } from '../components/UiPrimitives'
+import { DURATION, EASE_OUT_EXPO } from '../lib/motion'
 
-function viewFromPath(pathname: string): ViewType {
+function resolveSection(pathname: string): NavSection | 'invoice-editor' {
   const parts = pathname.split('/').filter(Boolean)
-  const section = parts[1] || 'dashboard'
-  if (section === 'invoices' && parts.length > 2) return 'invoice-editor'
-  const map: Record<string, ViewType> = {
-    dashboard: 'dashboard',
-    invoices:  'invoices',
-    customers: 'customers',
-    products:  'products',
-    settings:  'settings',
+  const segment = parts[1] || 'dashboard'
+  if (segment === 'invoices' && parts.length > 2) return 'invoice-editor'
+  if (segment === 'invoices' || segment === 'customers' || segment === 'products' || segment === 'settings') {
+    return segment
   }
-  return (map[section] as ViewType) ?? 'dashboard'
+  return 'dashboard'
 }
 
 export function AppLayout() {
-  const { isAuthenticated, tenants, currentTenant, setCurrentTenant, currentUser, logout, isDark } = useApp()
+  const {
+    isAuthenticated,
+    currentUser,
+    workspaces,
+    workspacesLoading,
+    gatewayOffline,
+    currentWorkspace,
+    pendingInvites,
+    selectWorkspace,
+    refreshWorkspaces,
+    refreshPendingInvites,
+    signOut,
+  } = useApp()
   const navigate = useNavigate()
   const location = useLocation()
   const { tenant: tenantSlug } = useParams()
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [inviteBusyId, setInviteBusyId] = useState<string | null>(null)
 
-  const isAuth = isAuthenticated || (typeof window !== 'undefined' && localStorage.getItem('invox_auth') === 'true')
-
-  // Auth guard — redirect to landing page if unauthenticated
   useEffect(() => {
-    if (!isAuth) {
+    if (!isAuthenticated) {
       navigate('/', { replace: true })
     }
-  }, [isAuth, navigate])
+  }, [isAuthenticated, navigate])
 
-  // Tenant authorization & URL synchronization guard
   useEffect(() => {
-    if (!isAuth || tenants.length === 0) return
-
-    const authorizedTenant = tenants.find(t => t.slug.toLowerCase() === tenantSlug?.toLowerCase())
-    if (authorizedTenant) {
-      if (!currentTenant || currentTenant.id !== authorizedTenant.id) {
-        setCurrentTenant(authorizedTenant)
+    if (!isAuthenticated || workspaces.length === 0 || !tenantSlug) return
+    const match = workspaces.find((w) => w.slug.toLowerCase() === tenantSlug.toLowerCase())
+    if (match) {
+      if (!currentWorkspace || currentWorkspace.id !== match.id) {
+        selectWorkspace(match.slug)
       }
     } else {
-      // User is NOT a member of this tenant! Route to their authorized workspace
-      navigate(`/${tenants[0].slug}/dashboard`, { replace: true })
+      navigate(`/${workspaces[0].slug}/dashboard`, { replace: true })
     }
-  }, [isAuth, tenantSlug, tenants, currentTenant, navigate, setCurrentTenant])
+  }, [isAuthenticated, tenantSlug, workspaces, currentWorkspace, selectWorkspace, navigate])
 
-  // Close mobile sidebar on route change
   useEffect(() => {
-    setMobileSidebarOpen(false)
+    setMobileOpen(false)
   }, [location.pathname])
 
-  if (!isAuth) return null
+  if (!isAuthenticated) return null
 
-  // If user is authenticated but has no organizations registered
-  if (tenants.length === 0 && !currentTenant) {
+  const handleAcceptInvite = async (invitationId: string) => {
+    setInviteBusyId(invitationId)
+    try {
+      const ws = await tenantApi.acceptInvitation({ invitationId })
+      toast.success(`Joined ${ws.name}`)
+      await Promise.all([refreshWorkspaces(), refreshPendingInvites()])
+      navigate(`/${ws.slug}/dashboard`)
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not accept invitation')
+    } finally {
+      setInviteBusyId(null)
+    }
+  }
+
+  const handleDeclineInvite = async (invitationId: string) => {
+    setInviteBusyId(invitationId)
+    try {
+      await tenantApi.declineInvitation(invitationId)
+      toast.success('Invitation declined')
+      await refreshPendingInvites()
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not decline invitation')
+    } finally {
+      setInviteBusyId(null)
+    }
+  }
+
+  if (workspacesLoading && workspaces.length === 0) {
     return (
-      <div className={`min-h-screen flex items-center justify-center p-4 ${isDark ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className={`w-full max-w-md p-8 rounded-3xl text-center border shadow-2xl ${
-            isDark ? 'bg-white/[0.04] border-white/[0.08]' : 'bg-white border-black/[0.08]'
-          }`}
-        >
-          <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mx-auto mb-5 text-indigo-400">
-            <Building2 size={32} />
-          </div>
-          <h2 className="text-xl font-bold mb-2">No Workspace Found</h2>
-          <p className={`text-xs mb-2 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-            Signed in as <span className="font-semibold text-indigo-400">{currentUser.email || 'your account'}</span>
-          </p>
-          <p className={`text-xs mb-6 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-            Your account is not associated with any organization workspace yet. Register a new company workspace or ask your organization administrator to invite you.
-          </p>
-          <div className="space-y-3">
-            <button
-              onClick={() => navigate('/register')}
-              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-xs font-semibold text-white shadow-lg shadow-indigo-500/25"
-              style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}
-            >
-              <Plus size={16} />
-              Create Organization Workspace
-            </button>
-            <button
-              onClick={logout}
-              className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold ${
-                isDark ? 'text-slate-400 hover:bg-white/5' : 'text-slate-600 hover:bg-black/5'
-              }`}
-            >
-              <LogOut size={14} />
-              Sign Out & Switch Account
-            </button>
-          </div>
-        </motion.div>
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-muted)] text-[13px]">
+        Loading workspace
       </div>
     )
   }
 
-  const currentView = viewFromPath(location.pathname)
+  if (!currentWorkspace && workspaces.length === 0) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col items-center justify-center p-6">
+        <div className="w-full max-w-md space-y-4">
+          {pendingInvites.length > 0 && (
+            <div className="rounded-[14px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)] p-5 space-y-3">
+              <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--text-primary)]">
+                <Mail size={15} strokeWidth={1.5} className="text-[var(--accent)]" />
+                Pending invitations
+              </div>
+              {pendingInvites.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="flex items-center justify-between gap-3 pt-2.5 border-t border-[var(--hairline)]"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                      {inv.tenantName || inv.tenantSlug || 'Workspace'}
+                    </p>
+                    <p className="text-[12px] font-mono-tabular text-[var(--text-muted)]">{inv.role}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={inviteBusyId === inv.id}
+                      onClick={() => handleDeclineInvite(inv.id)}
+                    >
+                      Decline
+                    </Button>
+                    <Button
+                      variant="accent"
+                      size="sm"
+                      disabled={inviteBusyId === inv.id}
+                      onClick={() => handleAcceptInvite(inv.id)}
+                    >
+                      Accept
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <EmptyState
+            icon={<Building2 size={18} strokeWidth={1.5} />}
+            title={gatewayOffline ? 'Gateway unreachable' : 'No workspace yet'}
+            description={
+              gatewayOffline
+                ? 'Start PostgreSQL, the 6 microservices, and WSO2 APIM, then retry.'
+                : `Signed in as ${currentUser?.email || 'your account'}. Create a workspace to start invoicing.`
+            }
+            action={
+              <div className="flex flex-col gap-2 w-full sm:w-auto sm:flex-row">
+                {gatewayOffline ? (
+                  <Button variant="accent" onClick={() => refreshWorkspaces()}>
+                    <RefreshCw size={14} strokeWidth={1.5} />
+                    Retry connection
+                  </Button>
+                ) : (
+                  <Button variant="accent" onClick={() => navigate('/register')}>
+                    <Plus size={14} strokeWidth={1.75} />
+                    Create workspace
+                  </Button>
+                )}
+                <Button variant="ghost" onClick={signOut}>
+                  <LogOut size={14} strokeWidth={1.5} />
+                  Sign out
+                </Button>
+              </div>
+            }
+          />
+        </div>
+      </div>
+    )
+  }
+
+  const section = resolveSection(location.pathname)
+  const navSection: NavSection = section === 'invoice-editor' ? 'invoices' : section
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      {/* Mobile overlay */}
-      <AnimatePresence>
-        {mobileSidebarOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-30 lg:hidden"
-            onClick={() => setMobileSidebarOpen(false)}
-          />
-        )}
-      </AnimatePresence>
-
+    <div className="flex h-screen overflow-hidden bg-[var(--bg-canvas)]">
       <Sidebar
-        currentView={currentView}
-        collapsed={sidebarCollapsed}
-        onCollapsedChange={setSidebarCollapsed}
-        mobileOpen={mobileSidebarOpen}
+        active={navSection}
+        collapsed={collapsed}
+        onCollapsedChange={setCollapsed}
+        mobileOpen={mobileOpen}
+        onMobileClose={() => setMobileOpen(false)}
       />
 
-      {/* Sidebar spacer — pushes content on desktop */}
-      <div
-        className={`hidden lg:block flex-shrink-0 transition-all duration-300 ${
-          sidebarCollapsed ? 'w-[72px]' : 'w-64'
-        }`}
-      />
+      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
+        <TopBar section={section} onMobileMenuOpen={() => setMobileOpen(true)} />
 
-      {/* Main content */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden z-10 min-w-0">
-        <TopBar
-          currentView={currentView}
-          notificationCount={3}
-          onMobileMenuToggle={() => setMobileSidebarOpen(true)}
-        />
+        {pendingInvites.length > 0 && (
+          <div className="border-b border-[var(--hairline)] bg-[var(--accent-soft)] px-4 lg:px-8 py-2 flex items-center justify-between gap-3 text-[12px]">
+            <span className="text-[var(--text-primary)]">
+              You have <strong className="font-mono-tabular">{pendingInvites.length}</strong> pending workspace{' '}
+              {pendingInvites.length === 1 ? 'invitation' : 'invitations'} ({pendingInvites[0].tenantName || pendingInvites[0].tenantSlug}).
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="accent"
+                disabled={inviteBusyId === pendingInvites[0].id}
+                onClick={() => handleAcceptInvite(pendingInvites[0].id)}
+              >
+                Accept
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={inviteBusyId === pendingInvites[0].id}
+                onClick={() => handleDeclineInvite(pendingInvites[0].id)}
+              >
+                Decline
+              </Button>
+            </div>
+          </div>
+        )}
 
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.22, ease: 'easeOut' }}
-              className="h-full"
-            >
-              <Outlet />
-            </motion.div>
-          </AnimatePresence>
+        <main className="flex-1 overflow-y-auto px-4 lg:px-8 py-6">
+          <div className="max-w-[1440px] mx-auto w-full">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={location.pathname}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: DURATION.panel, ease: EASE_OUT_EXPO }}
+              >
+                <Outlet />
+              </motion.div>
+            </AnimatePresence>
+          </div>
         </main>
       </div>
+
+      <CommandPalette />
     </div>
   )
 }

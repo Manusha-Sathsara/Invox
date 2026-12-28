@@ -1,340 +1,362 @@
-import { useState, useRef, useEffect } from 'react'
-import { createPortal } from 'react-dom'
-import { motion, AnimatePresence } from 'motion/react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router'
+import { AnimatePresence, motion } from 'motion/react'
 import {
-  Zap, LayoutDashboard, FileText, Users, Package, Settings,
-  ChevronDown, Check, Layers, Shield, BookOpen, Eye,
-  ChevronLeft, ChevronRight, LogOut,
+  LayoutDashboard,
+  FileText,
+  Users,
+  Package,
+  Settings,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ChevronsUpDown,
+  Check,
+  Plus,
+  Moon,
+  Sun,
+  LogOut,
+  Search,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
-import type { ViewType, Tenant } from '../App'
+import { InvoxLogo } from './InvoxLogo'
+import { Kbd } from './UiPrimitives'
+import { DURATION, EASE_OUT_EXPO, SPRING_INDICATOR } from '../lib/motion'
+
+export type NavSection = 'dashboard' | 'invoices' | 'customers' | 'products' | 'settings'
 
 interface SidebarProps {
-  currentView: ViewType
+  active: NavSection
   collapsed: boolean
-  onCollapsedChange: (v: boolean) => void
+  onCollapsedChange: (next: boolean) => void
   mobileOpen: boolean
+  onMobileClose: () => void
 }
 
-const navItems = [
-  { id: 'dashboard' as ViewType, label: 'Dashboard',      icon: LayoutDashboard },
-  { id: 'invoices'  as ViewType, label: 'Invoices',        icon: FileText        },
-  { id: 'customers' as ViewType, label: 'Customers',       icon: Users           },
-  { id: 'products'  as ViewType, label: 'Products',        icon: Package         },
-  { id: 'settings'  as ViewType, label: 'Team & Settings', icon: Settings        },
+const MAIN_ITEMS: Array<{ id: NavSection; label: string; icon: typeof LayoutDashboard }> = [
+  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+  { id: 'invoices', label: 'Invoices', icon: FileText },
+  { id: 'customers', label: 'Customers', icon: Users },
+  { id: 'products', label: 'Products', icon: Package },
 ]
 
-const roleConfig = {
-  Admin:      { icon: Shield,   color: 'text-indigo-500',  bg: 'bg-indigo-50 border-indigo-200/50'    },
-  Accountant: { icon: BookOpen, color: 'text-emerald-500', bg: 'bg-emerald-50 border-emerald-200/50'  },
-  Viewer:     { icon: Eye,      color: 'text-slate-500',   bg: 'bg-slate-50 border-slate-200/50'      },
-}
-
-const roleConfigDark = {
-  Admin:      { color: 'text-indigo-400',  bg: 'bg-indigo-900/30 border-indigo-700/30'   },
-  Accountant: { color: 'text-emerald-400', bg: 'bg-emerald-900/30 border-emerald-700/30' },
-  Viewer:     { color: 'text-slate-400',   bg: 'bg-slate-800/50 border-slate-700/30'     },
-}
-
-export function Sidebar({ currentView, collapsed, onCollapsedChange, mobileOpen }: SidebarProps) {
-  const { isDark, tenants, currentTenant, setCurrentTenant, currentUser, setCurrentUser, logout } = useApp()
+export function Sidebar({
+  active,
+  collapsed,
+  onCollapsedChange,
+  mobileOpen,
+  onMobileClose,
+}: SidebarProps) {
+  const {
+    currentUser,
+    workspaces,
+    currentWorkspace,
+    selectWorkspace,
+    isDark,
+    toggleDark,
+    signOut,
+    setCommandPaletteOpen,
+  } = useApp()
   const navigate = useNavigate()
+  const [wsOpen, setWsOpen] = useState(false)
 
-  const [tenantDropOpen, setTenantDropOpen] = useState(false)
-  const [userMenuOpen, setUserMenuOpen] = useState(false)
-  const [tenantRect, setTenantRect] = useState<DOMRect | null>(null)
-  const [userRect, setUserRect] = useState<DOMRect | null>(null)
-
-  const tenantBtnRef = useRef<HTMLButtonElement>(null)
-  const userBtnRef = useRef<HTMLButtonElement>(null)
-  const tenantPortalRef = useRef<HTMLDivElement>(null)
-  const userPortalRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      const t = e.target as Node
-      if (tenantBtnRef.current && !tenantBtnRef.current.contains(t) && tenantPortalRef.current && !tenantPortalRef.current.contains(t))
-        setTenantDropOpen(false)
-      if (userBtnRef.current && !userBtnRef.current.contains(t) && userPortalRef.current && !userPortalRef.current.contains(t))
-        setUserMenuOpen(false)
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [])
-
-  useEffect(() => {
-    setTenantDropOpen(false)
-    setUserMenuOpen(false)
-  }, [currentView])
-
-  const openTenantDrop = () => {
-    if (tenantBtnRef.current) setTenantRect(tenantBtnRef.current.getBoundingClientRect())
-    setTenantDropOpen(v => !v)
+  const goTo = (section: NavSection) => {
+    if (!currentWorkspace) return
+    navigate(`/${currentWorkspace.slug}/${section}`)
+    onMobileClose()
   }
 
-  const openUserMenu = () => {
-    if (userBtnRef.current) setUserRect(userBtnRef.current.getBoundingClientRect())
-    setUserMenuOpen(v => !v)
+  const sidebarContent = (isMobileDrawer: boolean) => {
+    const isRail = !isMobileDrawer && collapsed
+    return (
+      <aside
+        className={`flex flex-col h-full bg-[var(--bg-surface)] border-r border-[var(--hairline)] ${
+          isRail ? 'w-[80px] px-3' : 'w-[240px] px-4'
+        } py-4 transition-[width,padding] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]`}
+      >
+        {/* Brand + Collapse toggle (4px/8px grid per Ref 4) */}
+        <div
+          className={`flex items-center h-8 mb-4 ${isRail ? 'justify-center' : 'justify-between px-1'}`}
+        >
+          <button
+            onClick={() => goTo('dashboard')}
+            className="text-[var(--text-primary)] cursor-pointer flex items-center"
+            aria-label="Invox overview"
+          >
+            <InvoxLogo compact={isRail} />
+          </button>
+          {!isMobileDrawer && !isRail && (
+            <button
+              onClick={() => onCollapsedChange(true)}
+              className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors cursor-pointer"
+              aria-label="Collapse sidebar"
+            >
+              <PanelLeftClose size={16} strokeWidth={1.5} />
+            </button>
+          )}
+        </div>
+
+        {!isMobileDrawer && isRail && (
+          <button
+            onClick={() => onCollapsedChange(false)}
+            className="w-9 h-8 mx-auto mb-4 rounded-[8px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors cursor-pointer"
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+          >
+            <PanelLeftOpen size={16} strokeWidth={1.5} />
+          </button>
+        )}
+
+        {/* Workspace Switcher */}
+        <div className="relative mb-4">
+          <button
+            onClick={() => setWsOpen((o) => !o)}
+            className={`w-full h-10 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-raised)] transition-colors flex items-center cursor-pointer ${
+              isRail ? 'justify-center px-0' : 'justify-between px-2.5 gap-2'
+            }`}
+            title={isRail ? currentWorkspace?.name : undefined}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <span className="w-6 h-6 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent)] font-mono-tabular text-[11px] font-medium flex items-center justify-center flex-shrink-0">
+                {(currentWorkspace?.name || 'W').slice(0, 2).toUpperCase()}
+              </span>
+              {!isRail && (
+                <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                  {currentWorkspace?.name || 'Workspace'}
+                </span>
+              )}
+            </span>
+            {!isRail && (
+              <ChevronsUpDown size={14} strokeWidth={1.5} className="text-[var(--text-muted)] flex-shrink-0" />
+            )}
+          </button>
+
+          <AnimatePresence>
+            {wsOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: 4, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 2, scale: 0.98 }}
+                transition={{ duration: DURATION.fast, ease: EASE_OUT_EXPO }}
+                className={`absolute top-12 z-40 rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-md)] p-1.5 ${
+                  isRail ? 'left-0 w-56' : 'left-0 right-0'
+                }`}
+              >
+                {workspaces.map((ws) => (
+                  <button
+                    key={ws.id}
+                    onClick={async () => {
+                      setWsOpen(false)
+                      await selectWorkspace(ws.slug)
+                      navigate(`/${ws.slug}/dashboard`)
+                    }}
+                    className="w-full h-9 px-2.5 rounded-[7px] flex items-center justify-between gap-2 text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors cursor-pointer"
+                  >
+                    <span className="truncate">{ws.name}</span>
+                    {ws.id === currentWorkspace?.id ? (
+                      <Check size={14} strokeWidth={1.75} className="text-[var(--accent)] flex-shrink-0" />
+                    ) : (
+                      <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                        {ws.currency}
+                      </span>
+                    )}
+                  </button>
+                ))}
+                <div className="my-1 border-t border-[var(--hairline)]" />
+                <button
+                  onClick={() => {
+                    setWsOpen(false)
+                    navigate('/register')
+                  }}
+                  className="w-full h-8 px-2.5 rounded-[7px] flex items-center gap-2 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors cursor-pointer"
+                >
+                  <Plus size={14} strokeWidth={1.5} />
+                  New workspace
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Search / Command trigger */}
+        <button
+          onClick={() => setCommandPaletteOpen(true)}
+          className={`h-8 mb-6 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-raised)]/60 hover:bg-[var(--bg-raised)] text-[var(--text-muted)] flex items-center transition-colors cursor-pointer ${
+            isRail ? 'justify-center px-0' : 'justify-between px-2.5'
+          }`}
+          title="Search (⌘K)"
+        >
+          <span className="flex items-center gap-2 text-[13px]">
+            <Search size={14} strokeWidth={1.5} />
+            {!isRail && <span>Search</span>}
+          </span>
+          {!isRail && <Kbd>⌘K</Kbd>}
+        </button>
+
+        {/* Main Navigation (36px row height, 4px gap) */}
+        <nav className="flex-1 flex flex-col">
+          {!isRail && (
+            <span className="px-2.5 mb-2 text-[12px] font-medium text-[var(--text-muted)]">
+              Workspace
+            </span>
+          )}
+          <div className="space-y-1">
+            {MAIN_ITEMS.map((item) => {
+              const isActive = active === item.id
+              const Icon = item.icon
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => goTo(item.id)}
+                  title={isRail ? item.label : undefined}
+                  className={`relative group w-full h-9 rounded-[8px] flex items-center cursor-pointer transition-colors duration-150 ${
+                    isRail ? 'justify-center px-0' : 'px-2.5 gap-2.5'
+                  } ${
+                    isActive
+                      ? 'text-[var(--text-primary)] font-medium'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]/70'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId={isMobileDrawer ? 'nav-pill-mobile' : 'nav-pill-desktop'}
+                      transition={SPRING_INDICATOR}
+                      className="absolute inset-0 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline-strong)]"
+                    />
+                  )}
+                  <Icon
+                    size={16}
+                    strokeWidth={1.5}
+                    className={`relative z-10 flex-shrink-0 ${
+                      isActive ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                    }`}
+                  />
+                  {!isRail && <span className="relative z-10 text-[14px] truncate">{item.label}</span>}
+                  {isRail && (
+                    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-[68px] z-50 px-2.5 py-1 rounded-[6px] bg-[var(--text-primary)] text-[var(--bg-canvas)] text-[12px] whitespace-nowrap shadow-[var(--shadow-md)]">
+                      {item.label}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="mt-6">
+            {!isRail && (
+              <span className="block px-2.5 mb-2 text-[12px] font-medium text-[var(--text-muted)]">
+                System
+              </span>
+            )}
+            <div className="space-y-1">
+              <button
+                onClick={() => goTo('settings')}
+                title={isRail ? 'Settings' : undefined}
+                className={`relative group w-full h-9 rounded-[8px] flex items-center cursor-pointer transition-colors duration-150 ${
+                  isRail ? 'justify-center px-0' : 'px-2.5 gap-2.5'
+                } ${
+                  active === 'settings'
+                    ? 'text-[var(--text-primary)] font-medium'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]/70'
+                }`}
+              >
+                {active === 'settings' && (
+                  <motion.span
+                    layoutId={isMobileDrawer ? 'nav-pill-mobile' : 'nav-pill-desktop'}
+                    transition={SPRING_INDICATOR}
+                    className="absolute inset-0 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline-strong)]"
+                  />
+                )}
+                <Settings
+                  size={16}
+                  strokeWidth={1.5}
+                  className={`relative z-10 flex-shrink-0 ${
+                    active === 'settings' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                  }`}
+                />
+                {!isRail && <span className="relative z-10 text-[14px]">Settings</span>}
+              </button>
+
+              <button
+                onClick={toggleDark}
+                title={isRail ? (isDark ? 'Ivory light' : 'Obsidian dark') : undefined}
+                className={`group w-full h-9 rounded-[8px] flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]/70 transition-colors cursor-pointer ${
+                  isRail ? 'justify-center px-0' : 'px-2.5 gap-2.5'
+                }`}
+              >
+                {isDark ? (
+                  <Sun size={16} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                ) : (
+                  <Moon size={16} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                )}
+                {!isRail && (
+                  <span className="text-[14px]">{isDark ? 'Light mode' : 'Dark mode'}</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </nav>
+
+        {/* Bottom User Profile */}
+        <div className="pt-4 mt-4 border-t border-[var(--hairline)]">
+          <div className={`flex items-center ${isRail ? 'justify-center' : 'justify-between gap-2'}`}>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-full bg-[var(--bg-raised)] border border-[var(--hairline-strong)] flex items-center justify-center text-[11px] font-medium text-[var(--text-primary)] flex-shrink-0">
+                {currentUser?.initials || 'U'}
+              </span>
+              {!isRail && (
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-[var(--text-primary)] truncate leading-tight">
+                    {currentUser?.name || 'Member'}
+                  </p>
+                  <p className="text-[11px] font-mono-tabular text-[var(--text-muted)] truncate leading-tight mt-0.5">
+                    {currentWorkspace?.role || 'USER'}
+                  </p>
+                </div>
+              )}
+            </div>
+            {!isRail && (
+              <button
+                onClick={signOut}
+                className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--negative)] hover:bg-[var(--negative-soft)] transition-colors cursor-pointer flex-shrink-0"
+                title="Sign out"
+                aria-label="Sign out"
+              >
+                <LogOut size={15} strokeWidth={1.5} />
+              </button>
+            )}
+          </div>
+        </div>
+      </aside>
+    )
   }
-
-  const handleNavClick = (view: ViewType) => {
-    navigate(`/${currentTenant.slug}/${view}`)
-  }
-
-  const handleTenantSwitch = (tenant: Tenant) => {
-    setCurrentTenant(tenant)
-    setTenantDropOpen(false)
-    navigate(`/${tenant.slug}/dashboard`)
-  }
-
-  const handleLogout = () => {
-    setUserMenuOpen(false)
-    logout()
-  }
-
-  const sidebarBase = `
-    fixed top-0 left-0 h-full flex flex-col z-40
-    border-r transition-all duration-300
-    ${collapsed ? 'w-[72px]' : 'w-64'}
-    ${isDark
-      ? 'bg-slate-950/80 backdrop-blur-2xl border-white/[0.06]'
-      : 'bg-white/80 backdrop-blur-2xl border-black/[0.06]'}
-    ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
-  `
-
-  const dropdownBase = isDark
-    ? 'bg-slate-900 border border-white/[0.08] shadow-2xl shadow-black/60'
-    : 'bg-white border border-black/[0.08] shadow-2xl shadow-black/20'
-
-  const activeView = currentView === 'invoice-editor' ? 'invoices' : currentView
-  const RoleIcon = roleConfig[currentUser.role].icon
-  const roleColor = isDark ? roleConfigDark[currentUser.role].color : roleConfig[currentUser.role].color
-  const roleBg = isDark ? roleConfigDark[currentUser.role].bg : roleConfig[currentUser.role].bg
 
   return (
     <>
-      <div className={sidebarBase}>
-        {/* Header */}
-        <div className={`flex items-center px-4 h-16 border-b ${isDark ? 'border-white/[0.06]' : 'border-black/[0.05]'}`}>
-          {!collapsed && (
-            <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} className="flex items-center gap-2.5 flex-1">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/25 flex-shrink-0">
-                <Zap size={16} className="text-white" />
-              </div>
-              <span className={`text-lg tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`} style={{ fontWeight: 700, letterSpacing: '-0.03em' }}>
-                Invox
-              </span>
-            </motion.div>
-          )}
-          {collapsed && (
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/25 mx-auto">
-              <Zap size={16} className="text-white" />
-            </div>
-          )}
-          {!collapsed && (
-            <button
-              onClick={() => onCollapsedChange(!collapsed)}
-              className={`p-1.5 rounded-lg transition-colors ${isDark ? 'hover:bg-white/10 text-slate-400' : 'hover:bg-black/5 text-slate-500'}`}
-            >
-              <ChevronLeft size={16} />
-            </button>
-          )}
-        </div>
+      <div className="hidden lg:block h-full flex-shrink-0">{sidebarContent(false)}</div>
 
-        {collapsed && (
-          <div className={`flex justify-center py-2 border-b ${isDark ? 'border-white/[0.06]' : 'border-black/[0.05]'}`}>
-            <button
-              onClick={() => onCollapsedChange(false)}
-              className={`p-1.5 rounded-lg transition-colors ${isDark ? 'hover:bg-white/10 text-slate-400' : 'hover:bg-black/5 text-slate-500'}`}
+      <AnimatePresence>
+        {mobileOpen && (
+          <div className="fixed inset-0 z-40 lg:hidden flex">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: DURATION.fast }}
+              className="absolute inset-0 bg-black/50"
+              onClick={onMobileClose}
+            />
+            <motion.div
+              initial={{ x: -250 }}
+              animate={{ x: 0 }}
+              exit={{ x: -250 }}
+              transition={{ duration: DURATION.panel, ease: EASE_OUT_EXPO }}
+              className="relative z-10 h-full"
             >
-              <ChevronRight size={16} />
-            </button>
+              {sidebarContent(true)}
+            </motion.div>
           </div>
         )}
-
-        {/* Tenant switcher */}
-        {!collapsed && (
-          <div className="px-3 py-3">
-            <p className={`text-[10px] uppercase tracking-wider px-2 mb-1.5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} style={{ fontWeight: 600 }}>
-              Workspace
-            </p>
-            <button
-              ref={tenantBtnRef}
-              onClick={openTenantDrop}
-              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition-all duration-150 ${
-                isDark
-                  ? 'bg-white/[0.04] hover:bg-white/[0.07] border-white/[0.07] text-white'
-                  : 'bg-black/[0.03] hover:bg-black/[0.06] border-black/[0.06] text-slate-800'
-              }`}
-            >
-              <div className="w-7 h-7 rounded-lg flex items-center justify-center text-white flex-shrink-0 shadow" style={{ background: currentTenant?.color || '#6366f1', fontSize: '11px', fontWeight: 700 }}>
-                {currentTenant?.initials || 'WK'}
-              </div>
-              <div className="flex-1 text-left min-w-0">
-                <p className="text-sm truncate" style={{ fontWeight: 600 }}>{currentTenant?.name || 'Workspace'}</p>
-                <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{currentTenant?.plan || 'Free'} Plan</p>
-              </div>
-              <ChevronDown size={14} className={`transition-transform flex-shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-500'} ${tenantDropOpen ? 'rotate-180' : ''}`} />
-            </button>
-          </div>
-        )}
-
-        {/* Nav */}
-        <nav className="flex-1 px-3 py-2 space-y-0.5 overflow-y-auto">
-          {!collapsed && (
-            <p className={`text-[10px] uppercase tracking-wider px-2 mb-1.5 mt-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} style={{ fontWeight: 600 }}>
-              Navigation
-            </p>
-          )}
-          {navItems.map((item) => {
-            const isActive = activeView === item.id
-            const Icon = item.icon
-            return (
-              <button
-                key={item.id}
-                onClick={() => handleNavClick(item.id)}
-                title={collapsed ? item.label : undefined}
-                className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-all duration-150 group ${
-                  collapsed ? 'justify-center' : ''
-                } ${
-                  isActive
-                    ? isDark ? 'text-white' : 'text-indigo-700'
-                    : isDark
-                      ? 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.05]'
-                      : 'text-slate-500 hover:text-slate-800 hover:bg-black/[0.04]'
-                }`}
-              >
-                {isActive && (
-                  <motion.div
-                    layoutId="nav-active"
-                    className={`absolute inset-0 rounded-xl ${isDark ? 'bg-white/[0.08] border border-white/[0.1]' : 'bg-indigo-50 border border-indigo-100'}`}
-                    transition={{ type: 'spring', stiffness: 500, damping: 35 }}
-                  />
-                )}
-                <Icon size={18} className={`relative z-10 flex-shrink-0 ${isActive ? (isDark ? 'text-indigo-400' : 'text-indigo-600') : ''}`} />
-                {!collapsed && (
-                  <span className="relative z-10" style={{ fontWeight: isActive ? 600 : 400 }}>
-                    {item.label}
-                  </span>
-                )}
-                {isActive && !collapsed && <div className="relative z-10 ml-auto w-1.5 h-1.5 rounded-full bg-indigo-500" />}
-              </button>
-            )
-          })}
-        </nav>
-
-        {/* User profile */}
-        <div className={`px-3 pb-4 border-t ${isDark ? 'border-white/[0.06]' : 'border-black/[0.05]'}`}>
-          {!collapsed && (
-            <div className="pt-3">
-              <button
-                ref={userBtnRef}
-                onClick={openUserMenu}
-                className={`w-full flex items-center gap-2.5 p-2.5 rounded-xl transition-all ${isDark ? 'hover:bg-white/[0.05]' : 'hover:bg-black/[0.04]'}`}
-              >
-                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-400 to-violet-500 flex items-center justify-center text-white text-xs flex-shrink-0 shadow-md" style={{ fontWeight: 700 }}>
-                  {currentUser.initials}
-                </div>
-                <div className="flex-1 text-left min-w-0">
-                  <p className={`text-sm truncate ${isDark ? 'text-slate-200' : 'text-slate-800'}`} style={{ fontWeight: 600 }}>{currentUser.name}</p>
-                  <p className={`text-[11px] truncate ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>{currentUser.email}</p>
-                </div>
-                <div className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${roleBg} ${roleColor}`} style={{ fontWeight: 600 }}>
-                  <RoleIcon size={9} />
-                  {currentUser.role}
-                </div>
-              </button>
-            </div>
-          )}
-
-          {collapsed && (
-            <div className="pt-3 flex justify-center">
-              <button className="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-400 to-violet-500 flex items-center justify-center text-white text-xs shadow-md" style={{ fontWeight: 700 }}>
-                {currentUser.initials}
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Tenant dropdown — portaled to escape stacking context */}
-      {createPortal(
-        <AnimatePresence>
-          {tenantDropOpen && tenantRect && (
-            <motion.div
-              ref={tenantPortalRef}
-              initial={{ opacity: 0, y: -6, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.97 }}
-              transition={{ duration: 0.15 }}
-              style={{ position: 'fixed', top: tenantRect.bottom + 6, left: tenantRect.left, width: tenantRect.width, zIndex: 99999 }}
-              className={`rounded-xl overflow-hidden ${dropdownBase}`}
-            >
-              {tenants.map((tenant) => (
-                <button
-                  key={tenant.id}
-                  onClick={() => handleTenantSwitch(tenant)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 transition-colors ${isDark ? 'hover:bg-white/[0.06] text-slate-200' : 'hover:bg-black/[0.04] text-slate-800'}`}
-                >
-                  <div className="w-7 h-7 rounded-lg flex items-center justify-center text-white flex-shrink-0" style={{ background: tenant.color, fontSize: '11px', fontWeight: 700 }}>
-                    {tenant.initials}
-                  </div>
-                  <div className="flex-1 text-left">
-                    <p className="text-sm" style={{ fontWeight: 500 }}>{tenant.name}</p>
-                    <p className={`text-[11px] ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>{tenant.plan}</p>
-                  </div>
-                  {currentTenant?.id === tenant.id && <Check size={14} className="text-indigo-500" />}
-                </button>
-              ))}
-              <div className={`border-t mx-1 my-1 ${isDark ? 'border-white/[0.06]' : 'border-black/[0.05]'}`} />
-              <button
-                onClick={() => { setTenantDropOpen(false); navigate('/register'); }}
-                className={`w-full flex items-center gap-2 px-3 py-2 text-sm transition-colors ${isDark ? 'hover:bg-white/[0.06] text-indigo-400' : 'hover:bg-indigo-50 text-indigo-600'}`}
-              >
-                <Layers size={14} />
-                + Create New Workspace
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
-
-      {/* User menu — portaled to escape stacking context */}
-      {createPortal(
-        <AnimatePresence>
-          {userMenuOpen && userRect && (
-            <motion.div
-              ref={userPortalRef}
-              initial={{ opacity: 0, y: 6, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 6, scale: 0.97 }}
-              transition={{ duration: 0.15 }}
-              style={{ position: 'fixed', bottom: window.innerHeight - userRect.top + 4, left: userRect.left, width: userRect.width, zIndex: 99999 }}
-              className={`rounded-xl overflow-hidden ${dropdownBase}`}
-            >
-              <div className={`px-3 py-2.5 border-b ${isDark ? 'border-white/[0.06]' : 'border-black/[0.05]'}`}>
-                <p className={`text-xs truncate ${isDark ? 'text-slate-300' : 'text-slate-700'}`} style={{ fontWeight: 600 }}>{currentUser.name}</p>
-                <p className={`text-[11px] truncate ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>{currentUser.email}</p>
-              </div>
-              <button className={`w-full flex items-center gap-2 px-3 py-2.5 text-sm transition-colors ${isDark ? 'hover:bg-white/[0.06] text-slate-300' : 'hover:bg-slate-50 text-slate-700'}`}>
-                <Settings size={14} />
-                Account Settings
-              </button>
-              <div className={`border-t mx-1 my-1 ${isDark ? 'border-white/[0.06]' : 'border-black/[0.05]'}`} />
-              <button
-                onClick={handleLogout}
-                className={`w-full flex items-center gap-2 px-3 py-2.5 text-sm transition-colors ${isDark ? 'hover:bg-red-900/20 text-red-400' : 'hover:bg-red-50 text-red-600'}`}
-              >
-                <LogOut size={14} />
-                Sign out
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
+      </AnimatePresence>
     </>
   )
 }

@@ -43,10 +43,12 @@ Invox follows a 6-phase consolidation, security-hardening, UI redesign, and clou
 
 ---
 
-## Phase 4: Frontend Unslop Redesign & Live Wiring (Pending ⏳)
-- Remove unused UI bloat (`@mui/*`, `@emotion/*`, `react-slick`, `react-dnd`, etc.) and enforce `tsconfig.json` strict checking.
-- Implement the Ivory Light (`#F7F5F0`) / Obsidian Dark (`#0B0B0C`) + Amber (`#C84E06` / `#FF7300`) token system, collapsible `240px`/`80px` sidebar, `⌘K` command palette, and `invox.svg` mark.
-- Redesign Landing, Onboarding, Dashboard, Invoices + Split-View Editor, Customers, Products, and Settings (Team & Roles, Audit Log, Appearance), removing all mock arrays and wiring 100% to live APIs.
+## Phase 4: Frontend Unslop Redesign & Live Wiring (Complete ✅)
+- Removed 83 unused Figma Make packages (`@mui/*`, `@emotion/*`, `react-slick`, `react-dnd`, etc.) and 48 unused `ui/` files; CSS dropped `160.95 kB → 37.91 kB` (`7.56 kB` gzip); enabled strict `tsconfig.json` (`tsc --noEmit` exit `0`).
+- Fixed real `@asgardeo/react` `0.25.x` prop bug (`scope` → `scopes` in `main.tsx`).
+- Built Ivory Light (`#FAF8F4` / `#C84E06`) & Obsidian Dark (`#0B0B0C` / `#FF7300`) token system, `Plus Jakarta Sans` + `JetBrains Mono`, `motion/react` choreography (`cubic-bezier(0.22,1,0.36,1)`, `layoutId` indicators, `prefers-reduced-motion`), rescued `invox.svg` wordmark, and bespoke sculptural obsidian/amber hero visual (`/hero-visual.jpg`).
+- Built collapsible `240px`/`80px` sidebar, `⌘K` command palette, typed `apiClient.ts` (dual-token + auto-refresh `X-Workspace-Token` + `Idempotency-Key` + `X-Correlation-Id` + RFC 7807 `ApiError`), and live-wired Landing, Login/Callback/Onboarding, Pending Invites, Dashboard, Invoices + Split-View Paper Editor + Async PDF Polling, Customers, Products, and 5-tab Settings (Workspace, Team & Full RBAC Lifecycle + Ownership Transfer, Audit Log, PDF DLQ & Email Log, Appearance).
+- Documented in [design-system.md](design-system.md). Verified `tsc --noEmit`, chunked `vite build`, and visual browser QA (0 console/network errors).
 
 ---
 
