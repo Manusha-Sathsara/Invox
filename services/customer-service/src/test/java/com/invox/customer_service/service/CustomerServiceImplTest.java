@@ -4,25 +4,35 @@ import com.invox.customer_service.dto.CustomerRequestDTO;
 import com.invox.customer_service.dto.CustomerResponseDTO;
 import com.invox.customer_service.entity.Customer;
 import com.invox.customer_service.exception.ResourceNotFoundException;
-import com.invox.customer_service.multitenancy.TenantContext;
 import com.invox.customer_service.repository.CustomerRepository;
 import com.invox.customer_service.service.impl.CustomerServiceImpl;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class CustomerServiceImplTest {
@@ -33,32 +43,20 @@ class CustomerServiceImplTest {
     @InjectMocks
     private CustomerServiceImpl customerService;
 
-    private static final String TEST_TENANT = "tenant-123";
-
-    @BeforeEach
-    void setUp() {
-        TenantContext.setTenantId(TEST_TENANT);
-    }
-
-    @AfterEach
-    void tearDown() {
-        TenantContext.clear();
-    }
-
     @Test
-    void testCreateCustomer_Success() {
+    void testCreateCustomerNormalizesFields() {
         CustomerRequestDTO request = CustomerRequestDTO.builder()
-                .name("Acme Corp")
-                .email("billing@acme.com")
-                .phone("+1-555-0199")
+                .name("  Acme Corp  ")
+                .email("  BILLING@ACME.COM  ")
+                .phone("  ")
                 .country("USA")
                 .city("New York")
                 .build();
 
         UUID generatedId = UUID.randomUUID();
-        when(customerRepository.save(any(Customer.class))).thenAnswer(invocation -> {
+        when(customerRepository.saveAndFlush(any(Customer.class))).thenAnswer(invocation -> {
             Customer c = invocation.getArgument(0);
-            c.setId(generatedId);
+            ReflectionTestUtils.setField(c, "id", generatedId);
             return c;
         });
 
@@ -66,98 +64,76 @@ class CustomerServiceImplTest {
 
         assertNotNull(response);
         assertEquals(generatedId, response.getId());
-        assertEquals(TEST_TENANT, response.getTenantId());
         assertEquals("Acme Corp", response.getName());
         assertEquals("billing@acme.com", response.getEmail());
-        assertEquals("USD", response.getCurrency());
-        assertTrue(response.getActive());
-        verify(customerRepository, times(1)).save(any(Customer.class));
-    }
-
-    @Test
-    void testGetCustomerById_Found() {
-        UUID id = UUID.randomUUID();
-        Customer customer = Customer.builder()
-                .id(id)
-                .tenantId(TEST_TENANT)
-                .name("Acme Corp")
-                .email("billing@acme.com")
-                .active(true)
-                .build();
-
-        when(customerRepository.findByIdAndTenantId(id, TEST_TENANT)).thenReturn(Optional.of(customer));
-
-        CustomerResponseDTO response = customerService.getCustomerById(id);
-
-        assertNotNull(response);
-        assertEquals(id, response.getId());
-        assertEquals(TEST_TENANT, response.getTenantId());
-        assertEquals("Acme Corp", response.getName());
+        assertNull(response.getPhone());
+        assertTrue(response.isActive());
+        verify(customerRepository, times(1)).saveAndFlush(any(Customer.class));
     }
 
     @Test
     void testGetCustomerById_NotFound() {
         UUID id = UUID.randomUUID();
-        when(customerRepository.findByIdAndTenantId(id, TEST_TENANT)).thenReturn(Optional.empty());
+        when(customerRepository.findById(id)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> customerService.getCustomerById(id));
     }
 
     @Test
-    void testGetAllCustomers_WithSearch() {
-        Customer customer = Customer.builder()
-                .id(UUID.randomUUID())
-                .tenantId(TEST_TENANT)
-                .name("Acme Corp")
-                .email("billing@acme.com")
-                .active(true)
-                .build();
+    void testGetCustomersEscapesLikeWildcards() {
+        Pageable pageable = PageRequest.of(0, 10);
+        Customer customer = new Customer();
+        ReflectionTestUtils.setField(customer, "id", UUID.randomUUID());
+        customer.setName("100%_Acme\\Co");
+        customer.setEmail("ops@acme.com");
 
-        when(customerRepository.searchCustomers(TEST_TENANT, "acme")).thenReturn(List.of(customer));
+        when(customerRepository.search("%100\\%\\_acme\\\\co%", true, pageable))
+                .thenReturn(new PageImpl<>(List.of(customer), pageable, 1));
 
-        List<CustomerResponseDTO> result = customerService.getAllCustomers("acme", true);
+        Page<CustomerResponseDTO> result = customerService.getCustomers("100%_Acme\\Co", true, pageable);
 
-        assertEquals(1, result.size());
-        assertEquals("Acme Corp", result.get(0).getName());
-        verify(customerRepository, times(1)).searchCustomers(TEST_TENANT, "acme");
+        assertEquals(1, result.getTotalElements());
+        verify(customerRepository).search("%100\\%\\_acme\\\\co%", true, pageable);
     }
 
     @Test
-    void testDeleteCustomer_SoftDelete() {
+    void testUpdateCustomerRejectsStaleVersion() {
         UUID id = UUID.randomUUID();
-        Customer customer = Customer.builder()
-                .id(id)
-                .tenantId(TEST_TENANT)
-                .name("Acme Corp")
+        Customer customer = new Customer();
+        ReflectionTestUtils.setField(customer, "id", id);
+        ReflectionTestUtils.setField(customer, "version", 2L);
+        customer.setName("Acme Corp");
+        customer.setEmail("billing@acme.com");
+
+        when(customerRepository.findById(id)).thenReturn(Optional.of(customer));
+
+        CustomerRequestDTO request = CustomerRequestDTO.builder()
+                .name("Acme Corp v3")
                 .email("billing@acme.com")
-                .active(true)
+                .version(1L)
                 .build();
 
-        when(customerRepository.findByIdAndTenantId(id, TEST_TENANT)).thenReturn(Optional.of(customer));
+        assertThrows(ObjectOptimisticLockingFailureException.class,
+                () -> customerService.updateCustomer(id, request));
+        verify(customerRepository, never()).saveAndFlush(any());
+    }
 
-        customerService.deleteCustomer(id, false);
+    @Test
+    void testDeleteCustomerSoftArchives() {
+        UUID id = UUID.randomUUID();
+        Customer customer = new Customer();
+        ReflectionTestUtils.setField(customer, "id", id);
+        customer.setName("Acme Corp");
+        customer.setEmail("billing@acme.com");
+        customer.setActive(true);
 
-        assertFalse(customer.getActive());
-        verify(customerRepository, times(1)).save(customer);
+        when(customerRepository.findById(id)).thenReturn(Optional.of(customer));
+        when(customerRepository.saveAndFlush(customer)).thenReturn(customer);
+
+        customerService.deleteCustomer(id);
+
+        assertFalse(customer.isActive());
+        verify(customerRepository, times(1)).saveAndFlush(customer);
         verify(customerRepository, never()).delete(any());
-    }
-
-    @Test
-    void testDeleteCustomer_HardDelete() {
-        UUID id = UUID.randomUUID();
-        Customer customer = Customer.builder()
-                .id(id)
-                .tenantId(TEST_TENANT)
-                .name("Acme Corp")
-                .email("billing@acme.com")
-                .active(true)
-                .build();
-
-        when(customerRepository.findByIdAndTenantId(id, TEST_TENANT)).thenReturn(Optional.of(customer));
-
-        customerService.deleteCustomer(id, true);
-
-        verify(customerRepository, times(1)).delete(customer);
-        verify(customerRepository, never()).save(customer);
     }
 }

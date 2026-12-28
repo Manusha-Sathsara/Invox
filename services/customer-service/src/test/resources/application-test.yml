@@ -1,0 +1,23 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:customer_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: customer
+  flyway:
+    enabled: true
+    schemas: customer
+    default-schema: customer
+    create-schemas: true
+
+invox:
+  security:
+    workspace-token:
+      jwks-uri: ""
