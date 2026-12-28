@@ -11,12 +11,13 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -40,6 +41,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Fail-closed RS256 JWT verifier supporting SPKI public key PEMs, X.509 certificate PEMs
@@ -130,7 +137,7 @@ public final class RsaJwtVerifier {
         try {
             signedJwt = SignedJWT.parse(rawJwt);
         } catch (ParseException ex) {
-            throw new JwtVerificationException("Malformed JWT for " + tokenName, ex);
+            throw new JwtVerificationException("Malformed JWT for " + tokenName);
         }
 
         JWSAlgorithm algorithm = signedJwt.getHeader().getAlgorithm();
@@ -144,7 +151,7 @@ public final class RsaJwtVerifier {
         try {
             claims = signedJwt.getJWTClaimsSet();
         } catch (ParseException ex) {
-            throw new JwtVerificationException("Unparseable JWT claims for " + tokenName, ex);
+            throw new JwtVerificationException("Unparseable JWT claims for " + tokenName);
         }
 
         String issuer = claims.getIssuer();
@@ -390,28 +397,37 @@ public final class RsaJwtVerifier {
                     .timeout(JWKS_HTTP_TIMEOUT)
                     .header("Accept", "application/json")
                     .build();
+            // sendAsync + timed get enforces a total deadline across both headers and body transfer.
+            CompletableFuture<HttpResponse<String>> future =
+                    httpClient.sendAsync(request, boundedUtf8BodyHandler());
             try {
-                HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
-                try (InputStream bodyStream = response.body()) {
-                    if (response.statusCode() != 200) {
-                        recordFailure(attemptNanos);
-                        throw new JwtVerificationException(
-                                "JWKS fetch returned HTTP " + response.statusCode() + " for " + tokenName
-                        );
-                    }
-                    String json = readBoundedUtf8(bodyStream);
-                    JwksSnapshot parsed = parseSnapshot(json, System.nanoTime());
-                    this.snapshot = parsed;
-                    this.hasFailure = false;
-                    return parsed;
+                HttpResponse<String> response = future.get(JWKS_HTTP_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+                if (response.statusCode() != 200) {
+                    recordFailure(attemptNanos);
+                    throw new JwtVerificationException(
+                            "JWKS fetch returned HTTP " + response.statusCode() + " for " + tokenName
+                    );
                 }
+                JwksSnapshot parsed = parseSnapshot(response.body(), System.nanoTime());
+                this.snapshot = parsed;
+                this.hasFailure = false;
+                return parsed;
+            } catch (TimeoutException ex) {
+                future.cancel(true);
+                recordFailure(attemptNanos);
+                throw new JwtVerificationException("Timed out fetching JWKS for " + tokenName);
             } catch (InterruptedException ex) {
+                future.cancel(true);
                 Thread.currentThread().interrupt();
                 recordFailure(attemptNanos);
-                throw new JwtVerificationException("Interrupted while fetching JWKS for " + tokenName, ex);
-            } catch (IOException | ParseException | JOSEException ex) {
+                throw new JwtVerificationException("Interrupted while fetching JWKS for " + tokenName);
+            } catch (ExecutionException ex) {
+                future.cancel(true);
                 recordFailure(attemptNanos);
-                throw new JwtVerificationException("Failed to fetch or parse JWKS for " + tokenName, ex);
+                throw new JwtVerificationException("Failed to fetch JWKS for " + tokenName);
+            } catch (ParseException | JOSEException ex) {
+                recordFailure(attemptNanos);
+                throw new JwtVerificationException("Failed to parse JWKS for " + tokenName);
             }
         }
 
@@ -420,12 +436,69 @@ public final class RsaJwtVerifier {
             this.lastFailureNanos = attemptNanos;
         }
 
-        private String readBoundedUtf8(InputStream bodyStream) throws IOException {
-            byte[] bytes = bodyStream.readNBytes(MAX_JWKS_RESPONSE_BYTES + 1);
-            if (bytes.length > MAX_JWKS_RESPONSE_BYTES) {
-                throw new IOException("JWKS response exceeds maximum allowed size");
+        private static HttpResponse.BodyHandler<String> boundedUtf8BodyHandler() {
+            return responseInfo -> responseInfo.statusCode() == 200
+                    ? new BoundedUtf8BodySubscriber(MAX_JWKS_RESPONSE_BYTES)
+                    : HttpResponse.BodySubscribers.replacing("");
+        }
+
+        private static final class BoundedUtf8BodySubscriber implements HttpResponse.BodySubscriber<String> {
+
+            private final int maxBytes;
+            private final CompletableFuture<String> body = new CompletableFuture<>();
+            private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            private Flow.Subscription subscription;
+            private boolean failed;
+
+            private BoundedUtf8BodySubscriber(int maxBytes) {
+                this.maxBytes = maxBytes;
             }
-            return new String(bytes, StandardCharsets.UTF_8);
+
+            @Override
+            public CompletionStage<String> getBody() {
+                return body;
+            }
+
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                this.subscription = subscription;
+                subscription.request(1);
+            }
+
+            @Override
+            public void onNext(List<ByteBuffer> buffers) {
+                if (failed) {
+                    return;
+                }
+                for (ByteBuffer buf : buffers) {
+                    int remaining = buf.remaining();
+                    if (remaining > maxBytes - buffer.size()) {
+                        failed = true;
+                        subscription.cancel();
+                        body.completeExceptionally(new IOException("JWKS response exceeds maximum allowed size"));
+                        return;
+                    }
+                    byte[] chunk = new byte[remaining];
+                    buf.get(chunk);
+                    buffer.write(chunk, 0, remaining);
+                }
+                subscription.request(1);
+            }
+
+            @Override
+            public void onError(Throwable throwable) {
+                if (!failed) {
+                    failed = true;
+                    body.completeExceptionally(throwable);
+                }
+            }
+
+            @Override
+            public void onComplete() {
+                if (!failed) {
+                    body.complete(buffer.toString(StandardCharsets.UTF_8));
+                }
+            }
         }
 
         private static JwksSnapshot parseSnapshot(String json, long fetchedAtNanos)

@@ -1,6 +1,10 @@
 package com.invox.security;
 
 import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.Payload;
+import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.RSAKey;
@@ -11,20 +15,27 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.interfaces.RSAPublicKey;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.fail;
 
 class RsaJwtVerifierTest {
 
@@ -453,6 +464,114 @@ class RsaJwtVerifierTest {
     }
 
     @Test
+    void oversizedJwksResponseIsRejected() throws Exception {
+        KeyPair keyPair = TestKeyPairSupport.generateRsaKeyPair();
+        byte[] oversized = new byte[1024 * 1024 + 4096];
+        java.util.Arrays.fill(oversized, (byte) ' ');
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/jwks", exchange -> {
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, oversized.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(oversized);
+            }
+        });
+        server.start();
+        try {
+            InvoxSecurityProperties.TokenSource source = new InvoxSecurityProperties.TokenSource();
+            source.setIssuer(ISSUER);
+            source.setHeaderName("X-JWT-Assertion");
+            source.setJwksUri("http://127.0.0.1:" + server.getAddress().getPort() + "/jwks");
+            RsaJwtVerifier verifier = new RsaJwtVerifier("apim-assertion", source, 30);
+
+            String token = TestKeyPairSupport.signRs256(
+                    keyPair, "kid-1", ISSUER, "user-1", null,
+                    null, null, Instant.now().plusSeconds(300), null, Map.of()
+            );
+
+            assertThatThrownBy(() -> verifier.verify(token))
+                    .isInstanceOf(JwtVerificationException.class);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void stalledJwksBodyTimesOutInsteadOfBlockingIndefinitely() throws Exception {
+        KeyPair keyPair = TestKeyPairSupport.generateRsaKeyPair();
+        CountDownLatch releaseServer = new CountDownLatch(1);
+        AtomicBoolean serverFinished = new AtomicBoolean(false);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/jwks", exchange -> {
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, 128);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write("{\"keys\":[".getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                try {
+                    releaseServer.await(15, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            } finally {
+                serverFinished.set(true);
+            }
+        });
+        server.start();
+        try {
+            InvoxSecurityProperties.TokenSource source = new InvoxSecurityProperties.TokenSource();
+            source.setIssuer(ISSUER);
+            source.setHeaderName("X-JWT-Assertion");
+            source.setJwksUri("http://127.0.0.1:" + server.getAddress().getPort() + "/jwks");
+            RsaJwtVerifier verifier = new RsaJwtVerifier("apim-assertion", source, 30);
+
+            String token = TestKeyPairSupport.signRs256(
+                    keyPair, "kid-1", ISSUER, "user-1", null,
+                    null, null, Instant.now().plusSeconds(300), null, Map.of()
+            );
+
+            long startNanos = System.nanoTime();
+            assertThatThrownBy(() -> verifier.verify(token))
+                    .isInstanceOf(JwtVerificationException.class);
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - startNanos);
+            assertThat(elapsed).isBetween(Duration.ofSeconds(4), Duration.ofSeconds(10));
+            assertThat(serverFinished).isFalse();
+        } finally {
+            releaseServer.countDown();
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void malformedJwtAndUnparseableClaimsDoNotLeakSentinelInMessageCauseOrStackTrace() throws Exception {
+        KeyPair keyPair = TestKeyPairSupport.generateRsaKeyPair();
+        RsaJwtVerifier verifier = new RsaJwtVerifier(
+                "workspace-token",
+                pemSource(ISSUER, TestKeyPairSupport.toPublicKeyPem(keyPair.getPublic())),
+                30
+        );
+
+        String rawSentinel = "SENTINEL_RAW_JWT_SECRET_9911";
+        JwtVerificationException malformedEx = captureVerificationException(
+                () -> verifier.verify("hdr." + rawSentinel + ".sig")
+        );
+        assertNoSentinelOrCause(malformedEx, rawSentinel);
+
+        String claimSentinel = "SENTINEL_BAD_CLAIM_VALUE_7722";
+        JWSObject signedBadPayload = new JWSObject(
+                new JWSHeader.Builder(JWSAlgorithm.RS256).build(),
+                new Payload("{\"sub\":\"" + claimSentinel + "\",\"exp\":\"not-a-number\"}")
+        );
+        signedBadPayload.sign(new RSASSASigner(keyPair.getPrivate()));
+        String badClaimsJwt = signedBadPayload.serialize();
+
+        JwtVerificationException claimsEx = captureVerificationException(
+                () -> verifier.verify(badClaimsJwt)
+        );
+        assertNoSentinelOrCause(claimsEx, claimSentinel);
+    }
+
+    @Test
     void propertiesProvideExpectedSecureDefaults() {
         InvoxSecurityProperties props = new InvoxSecurityProperties();
 
@@ -465,6 +584,24 @@ class RsaJwtVerifierTest {
         assertThat(props.getPermitAllPaths()).containsExactly("/actuator/health/**", "/actuator/info");
         assertThat(props.getIdentityOnlyPaths()).isEmpty();
         assertThat(props.isRequireWorkspaceTokenByDefault()).isTrue();
+    }
+
+    private static JwtVerificationException captureVerificationException(Runnable action) {
+        try {
+            action.run();
+        } catch (JwtVerificationException ex) {
+            return ex;
+        }
+        return fail("Expected JwtVerificationException");
+    }
+
+    private static void assertNoSentinelOrCause(JwtVerificationException ex, String sentinel) {
+        assertThat(ex).isNotNull();
+        assertThat(ex.getCause()).isNull();
+        assertThat(ex.getMessage()).doesNotContain(sentinel);
+        StringWriter stackBuffer = new StringWriter();
+        ex.printStackTrace(new PrintWriter(stackBuffer));
+        assertThat(stackBuffer.toString()).doesNotContain(sentinel);
     }
 
     private static InvoxSecurityProperties.TokenSource pemSource(String issuer, String pem) {
