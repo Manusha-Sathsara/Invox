@@ -11,46 +11,77 @@ spring:
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/invox_db}
     username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
   jpa:
+    open-in-view: false
     hibernate:
-      ddl-auto: update
-    show-sql: false
+      ddl-auto: validate
     properties:
       hibernate:
-        format_sql: true
-        dialect: org.hibernate.dialect.PostgreSQLDialect
+        default_schema: tenant
+  flyway:
+    enabled: true
+    schemas: tenant
+    default-schema: tenant
+    create-schemas: true
   mail:
-    host: ${SMTP_HOST:smtp.gmail.com}
-    port: ${SMTP_PORT:587}
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:1025}
     username: ${SMTP_USERNAME:}
     password: ${SMTP_PASSWORD:}
     properties:
       mail:
         smtp:
-          auth: true
+          auth: ${SMTP_AUTH:false}
           starttls:
-            enable: true
-            required: true
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          jwk-set-uri: https://api.asgardeo.io/t/${ASGARDEO_ORG:invox}/oauth2/jwks
+            enable: ${SMTP_STARTTLS:false}
+            required: ${SMTP_STARTTLS_REQUIRED:false}
 
-asgardeo:
-  root-org: ${ASGARDEO_ORG:invox}
-  token-endpoint: https://api.asgardeo.io/t/${asgardeo.root-org:invox}/oauth2/token
-  base-api-url: https://api.asgardeo.io/t/${asgardeo.root-org:invox}/api/server/v1
-  client-id: ${ASGARDEO_CLIENT_ID:}
-  client-secret: ${ASGARDEO_CLIENT_SECRET:}
-  spa-client-id: ${ASGARDEO_SPA_CLIENT_ID:}
-  scopes: >-
-    internal_organization_create
-    internal_organization_view
+invox:
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:no-reply@invox.local}
+  frontend-url: ${FRONTEND_URL:http://localhost:5173}
+  workspace-token:
+    issuer: ${WORKSPACE_TOKEN_ISSUER:invox-tenant-service}
+    ttl-seconds: ${WORKSPACE_TOKEN_TTL_SECONDS:600}
+    key-id: ${WORKSPACE_TOKEN_KEY_ID:invox-workspace-1}
+    private-key-pem: ${WORKSPACE_TOKEN_PRIVATE_KEY_PEM:}
+    private-key-path: ${WORKSPACE_TOKEN_PRIVATE_KEY_PATH:}
+    generate-ephemeral-key: ${WORKSPACE_TOKEN_GENERATE_EPHEMERAL:false}
+  security:
+    apim-assertion:
+      issuer: ${APIM_ASSERTION_ISSUER:https://localhost:9443/oauth2/token}
+      public-key-pem: ${APIM_ASSERTION_PUBLIC_KEY_PEM:}
+      public-key-path: ${APIM_ASSERTION_PUBLIC_KEY_PATH:}
+      jwks-uri: ${APIM_ASSERTION_JWKS_URI:}
+      expected-audience: ${APIM_ASSERTION_AUDIENCE:}
+    workspace-token:
+      issuer: ${WORKSPACE_TOKEN_ISSUER:invox-tenant-service}
+    permit-all-paths:
+      - /actuator/health/**
+      - /actuator/info
+      - /.well-known/jwks.json
+    identity-only-paths:
+      - /api/v1/tenants
+      - /api/v1/tenants/my-workspaces
+      - /api/v1/tenants/check-slug/**
+      - /api/v1/tenants/*/context-token
+      - /api/v1/tenants/invitations/me
+      - /api/v1/tenants/invitations/accept
+      - /api/v1/tenants/invitations/*/decline
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
 
 management:
+  health:
+    mail:
+      enabled: ${MAIL_HEALTH_ENABLED:false}
   endpoints:
     web:
       exposure:

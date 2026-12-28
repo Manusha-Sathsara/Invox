@@ -1,0 +1,17 @@
+invox:
+  workspace-token:
+    generate-ephemeral-key: true
+  security:
+    permit-all-paths:
+      - /actuator/health/**
+      - /actuator/info
+      - /.well-known/jwks.json
+      - /v3/api-docs/**
+      - /swagger-ui/**
+      - /swagger-ui.html
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

@@ -1,140 +1,264 @@
 package com.invox.tenant.controller;
 
-import com.invox.tenant.dto.*;
+import com.invox.security.InvoxPrincipal;
+import com.invox.security.WorkspaceRole;
+import com.invox.tenant.dto.AcceptInvitationRequest;
+import com.invox.tenant.dto.AcceptInvitationResponse;
+import com.invox.tenant.dto.AuditLogResponse;
+import com.invox.tenant.dto.ChangeRoleRequest;
+import com.invox.tenant.dto.ContextTokenResponse;
+import com.invox.tenant.dto.CreateInvitationRequest;
+import com.invox.tenant.dto.CreateWorkspaceRequest;
+import com.invox.tenant.dto.InvitationCreatedResponse;
+import com.invox.tenant.dto.InvitationResponse;
+import com.invox.tenant.dto.MemberResponse;
+import com.invox.tenant.dto.MyWorkspaceResponse;
+import com.invox.tenant.dto.OwnershipTransferResponse;
+import com.invox.tenant.dto.SlugAvailabilityResponse;
+import com.invox.tenant.dto.TransferOwnershipRequest;
+import com.invox.tenant.dto.UpdateWorkspaceRequest;
+import com.invox.tenant.dto.WorkspaceResponse;
+import com.invox.tenant.entity.InvitationStatus;
+import com.invox.tenant.entity.MembershipStatus;
+import com.invox.tenant.service.AuditLogService;
+import com.invox.tenant.service.InvitationService;
 import com.invox.tenant.service.TenantService;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.util.List;
-import java.util.Map;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/tenants")
-@RequiredArgsConstructor
 public class TenantController {
 
     private final TenantService tenantService;
+    private final InvitationService invitationService;
+    private final AuditLogService auditLogService;
 
-    /**
-     * Public endpoint: Self-service tenant registration (creates Asgardeo Sub-Org + DB record)
-     */
-    @PostMapping("/register")
-    public ResponseEntity<TenantResponse> register(@Valid @RequestBody TenantRegisterRequest request) {
-        TenantResponse response = tenantService.registerTenant(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    public TenantController(
+            TenantService tenantService,
+            InvitationService invitationService,
+            AuditLogService auditLogService
+    ) {
+        this.tenantService = tenantService;
+        this.invitationService = invitationService;
+        this.auditLogService = auditLogService;
     }
 
-    /**
-     * Public endpoint: List all registered tenants (for testbed UI)
-     */
-    @GetMapping("/public-list")
-    public ResponseEntity<List<TenantResponse>> getAllTenants() {
-        return ResponseEntity.ok(tenantService.getAllTenants());
+    // ---- Identity-only endpoints (X-JWT-Assertion required; no workspace token) ----
+
+    @PostMapping
+    public ResponseEntity<WorkspaceResponse> createWorkspace(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @Valid @RequestBody CreateWorkspaceRequest request
+    ) {
+        WorkspaceResponse created = tenantService.createWorkspace(principal, request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
-    /**
-     * User-specific endpoint: Get only the tenant workspaces that belong to the user
-     */
-    @GetMapping("/my-tenants")
-    public ResponseEntity<List<TenantResponse>> getMyTenants(@RequestParam(required = false) String email) {
-        return ResponseEntity.ok(tenantService.getTenantsForUser(email));
+    @GetMapping("/my-workspaces")
+    public List<MyWorkspaceResponse> getMyWorkspaces(@AuthenticationPrincipal InvoxPrincipal principal) {
+        return tenantService.listMyWorkspaces(principal);
     }
 
-    /**
-     * User-specific endpoint: Get real user profile by email and active tenant
-     */
-    @GetMapping("/profile")
-    public ResponseEntity<TenantUserDto> getUserProfile(
-            @RequestParam String email,
-            @RequestParam(required = false) String tenant) {
-        return ResponseEntity.ok(tenantService.resolveUserProfile(email, tenant));
+    @GetMapping("/check-slug/{slug}")
+    public SlugAvailabilityResponse checkSlug(@PathVariable String slug) {
+        return tenantService.checkSlug(slug);
     }
 
-    /**
-     * Public helper endpoint: Delete a tenant and its sub-organization
-     */
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteTenant(@PathVariable java.util.UUID id) {
-        tenantService.deleteTenant(id);
+    @PostMapping("/{slug}/context-token")
+    public ContextTokenResponse mintContextToken(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @PathVariable String slug
+    ) {
+        return tenantService.issueContextToken(principal, slug);
+    }
+
+    @GetMapping("/invitations/me")
+    public List<InvitationResponse> getMyInvitations(@AuthenticationPrincipal InvoxPrincipal principal) {
+        return invitationService.listMyInvitations(principal);
+    }
+
+    @PostMapping("/invitations/accept")
+    public AcceptInvitationResponse acceptInvitation(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @RequestBody AcceptInvitationRequest request
+    ) {
+        return invitationService.acceptInvitation(principal, request);
+    }
+
+    @PostMapping("/invitations/{id}/decline")
+    public InvitationResponse declineInvitation(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @PathVariable UUID id
+    ) {
+        return invitationService.declineInvitation(principal, id);
+    }
+
+    // ---- Workspace-scoped endpoints (dual tokens + RBAC @PreAuthorize) ----
+
+    @GetMapping("/current")
+    @PreAuthorize("hasAuthority('members:read')")
+    public WorkspaceResponse getCurrentWorkspace() {
+        return tenantService.getCurrentWorkspace();
+    }
+
+    @PutMapping("/current")
+    @PreAuthorize("hasAuthority('settings:manage')")
+    public WorkspaceResponse updateCurrentWorkspace(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @Valid @RequestBody UpdateWorkspaceRequest request
+    ) {
+        return tenantService.updateCurrentWorkspace(principal, request);
+    }
+
+    @DeleteMapping("/current")
+    @PreAuthorize("hasAuthority('workspace:delete')")
+    public ResponseEntity<Void> deleteCurrentWorkspace(@AuthenticationPrincipal InvoxPrincipal principal) {
+        tenantService.deleteCurrentWorkspace(principal);
         return ResponseEntity.noContent().build();
     }
 
-    /**
-     * Public endpoint: Check if a subdomain is available
-     */
-    @GetMapping("/check-subdomain/{subdomain}")
-    public ResponseEntity<Map<String, Boolean>> checkSubdomain(@PathVariable String subdomain) {
-        boolean available = tenantService.isSubdomainAvailable(subdomain);
-        return ResponseEntity.ok(Map.of("available", available));
+    @PostMapping("/current/currency-lock")
+    @PreAuthorize("hasAuthority('invoices:issue')")
+    public WorkspaceResponse lockCurrency(@AuthenticationPrincipal InvoxPrincipal principal) {
+        return tenantService.lockCurrency(principal);
     }
 
-    /**
-     * Protected endpoint: Get current tenant organization info
-     */
-    @GetMapping("/me")
-    public ResponseEntity<TenantResponse> getCurrentTenant() {
-        TenantResponse response = tenantService.getCurrentTenant();
-        return ResponseEntity.ok(response);
+    @GetMapping("/current/members")
+    @PreAuthorize("hasAuthority('members:read')")
+    public Page<MemberResponse> listMembers(
+            @RequestParam(required = false) WorkspaceRole role,
+            @RequestParam(required = false) MembershipStatus status,
+            @RequestParam(required = false) String q,
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.ASC) Pageable pageable
+    ) {
+        return tenantService.listMembers(role, status, q, pageable);
     }
 
-    /**
-     * Protected endpoint: Invite a new user to the organization
-     */
-    @PostMapping("/users/invite")
-    public ResponseEntity<TenantUserDto> inviteEmployee(@Valid @RequestBody UserInviteRequest request) {
-        TenantUserDto user = tenantService.inviteEmployee(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(user);
+    @PatchMapping("/current/members/{membershipId}/role")
+    @PreAuthorize("hasAuthority('members:manage')")
+    public MemberResponse changeMemberRole(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @PathVariable UUID membershipId,
+            @Valid @RequestBody ChangeRoleRequest request
+    ) {
+        return tenantService.changeMemberRole(principal, membershipId, request);
     }
 
-    /**
-     * Protected endpoint: List all users in the current organization
-     */
-    @GetMapping("/users")
-    public ResponseEntity<List<TenantUserDto>> getTenantUsers() {
-        List<TenantUserDto> users = tenantService.getTenantUsers();
-        return ResponseEntity.ok(users);
+    @PostMapping("/current/members/{membershipId}/suspend")
+    @PreAuthorize("hasAuthority('members:manage')")
+    public MemberResponse suspendMember(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @PathVariable UUID membershipId
+    ) {
+        return tenantService.suspendMember(principal, membershipId);
     }
 
-    /**
-     * Protected endpoint: Update an organization user (role, name, status)
-     */
-    @PutMapping("/users/{userId}")
-    public ResponseEntity<TenantUserDto> updateUser(
-            @PathVariable java.util.UUID userId,
-            @RequestBody UserUpdateRequest request) {
-        TenantUserDto updated = tenantService.updateUser(userId, request);
-        return ResponseEntity.ok(updated);
+    @PostMapping("/current/members/{membershipId}/reactivate")
+    @PreAuthorize("hasAuthority('members:manage')")
+    public MemberResponse reactivateMember(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @PathVariable UUID membershipId
+    ) {
+        return tenantService.reactivateMember(principal, membershipId);
     }
 
-    /**
-     * Protected endpoint: Toggle user active / suspended status
-     */
-    @PatchMapping("/users/{userId}/status")
-    public ResponseEntity<TenantUserDto> toggleUserStatus(
-            @PathVariable java.util.UUID userId,
-            @RequestParam boolean active) {
-        TenantUserDto updated = tenantService.toggleUserStatus(userId, active);
-        return ResponseEntity.ok(updated);
-    }
-
-    /**
-     * Protected endpoint: Remove a user from the organization
-     */
-    @DeleteMapping("/users/{userId}")
-    public ResponseEntity<Void> removeUser(@PathVariable java.util.UUID userId) {
-        tenantService.removeUser(userId);
+    @DeleteMapping("/current/members/{membershipId}")
+    @PreAuthorize("hasAuthority('members:manage')")
+    public ResponseEntity<Void> removeMember(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @PathVariable UUID membershipId
+    ) {
+        tenantService.removeMember(principal, membershipId);
         return ResponseEntity.noContent().build();
     }
 
-    /**
-     * Public helper endpoint: Look up tenant details by subdomain
-     */
-    @GetMapping("/by-subdomain/{subdomain}")
-    public ResponseEntity<TenantResponse> getTenantBySubdomain(@PathVariable String subdomain) {
-        TenantResponse response = tenantService.getTenantBySubdomain(subdomain);
-        return ResponseEntity.ok(response);
+    @PostMapping("/current/members/leave")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> leaveWorkspace(@AuthenticationPrincipal InvoxPrincipal principal) {
+        tenantService.leaveWorkspace(principal);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/current/ownership/transfer")
+    @PreAuthorize("hasAuthority('ownership:transfer')")
+    public OwnershipTransferResponse transferOwnership(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @Valid @RequestBody TransferOwnershipRequest request
+    ) {
+        return tenantService.transferOwnership(principal, request);
+    }
+
+    @PostMapping("/current/invitations")
+    @PreAuthorize("hasAuthority('members:invite')")
+    public ResponseEntity<InvitationCreatedResponse> createInvitation(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @Valid @RequestBody CreateInvitationRequest request
+    ) {
+        InvitationCreatedResponse created = invitationService.createInvitation(principal, request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @GetMapping("/current/invitations")
+    @PreAuthorize("hasAuthority('members:invite')")
+    public Page<InvitationResponse> listInvitations(
+            @RequestParam(required = false) InvitationStatus status,
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+    ) {
+        return invitationService.listInvitations(status, pageable);
+    }
+
+    @PostMapping("/current/invitations/{id}/resend")
+    @PreAuthorize("hasAuthority('members:invite')")
+    public InvitationCreatedResponse resendInvitation(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @PathVariable UUID id
+    ) {
+        return invitationService.resendInvitation(principal, id);
+    }
+
+    @DeleteMapping("/current/invitations/{id}")
+    @PreAuthorize("hasAuthority('members:invite')")
+    public ResponseEntity<Void> revokeInvitation(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            @PathVariable UUID id
+    ) {
+        invitationService.revokeInvitation(principal, id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/current/audit-logs")
+    @PreAuthorize("hasAuthority('audit:read')")
+    public Page<AuditLogResponse> listAuditLogs(
+            @RequestParam(required = false) String action,
+            @RequestParam(required = false) String actorSub,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+    ) {
+        UUID tenantId = tenantService.requireTenantId();
+        return auditLogService.findForTenant(tenantId, action, actorSub, from, to, pageable);
     }
 }

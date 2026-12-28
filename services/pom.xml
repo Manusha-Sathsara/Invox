@@ -21,6 +21,7 @@
 
     <modules>
         <module>invox-common-security</module>
+        <module>tenant-service</module>
     </modules>
 
     <properties>
