@@ -118,9 +118,13 @@ public class AsgardeoClient {
         // Prefix with DEFAULT/ to target the local writable user store
         String username = email.startsWith("DEFAULT/") ? email : "DEFAULT/" + email;
 
+        if (temporaryPassword == null || temporaryPassword.isBlank()) {
+            throw new IllegalArgumentException("Temporary password must not be blank");
+        }
+
         AsgardeoScimUserRequest scimRequest = AsgardeoScimUserRequest.builder()
                 .userName(username)
-                .password(temporaryPassword != null ? temporaryPassword : "InvoxAdmin@2026")
+                .password(temporaryPassword)
                 .name(AsgardeoScimUserRequest.UserName.builder()
                         .givenName(firstName)
                         .familyName(lastName != null && !lastName.isBlank() ? lastName : "Admin")

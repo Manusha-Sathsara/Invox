@@ -57,9 +57,10 @@ public class TenantService {
         String subToken = asgardeoClient.getSubOrgToken(asgardeoOrgId);
 
         // 4. Provision Administrator in Asgardeo Sub-Organization via SCIM 2.0
-        String adminPassword = (request.getAdminPassword() != null && !request.getAdminPassword().isBlank())
-                ? request.getAdminPassword()
-                : "InvoxAdmin@2026";
+        if (request.getAdminPassword() == null || request.getAdminPassword().isBlank()) {
+            throw new IllegalArgumentException("Admin password is required");
+        }
+        String adminPassword = request.getAdminPassword();
 
         String asgardeoUserId = asgardeoClient.createAdminUserInSubOrg(
                 asgardeoOrgId,
