@@ -4,41 +4,107 @@ server:
 spring:
   application:
     name: notification-pdf-service
-
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../../.env[.properties]
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/invox_db}
     username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
-
+  data:
+    web:
+      pageable:
+        max-page-size: 100
   jpa:
+    open-in-view: false
     hibernate:
-      ddl-auto: update
-    show-sql: true
+      ddl-auto: validate
     properties:
       hibernate:
-        format_sql: true
-        dialect: org.hibernate.dialect.PostgreSQLDialect
-
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          jwk-set-uri: https://api.asgardeo.io/t/${ASGARDEO_ORG:invox}/oauth2/jwks
+        default_schema: notification
+  flyway:
+    enabled: true
+    schemas: notification
+    default-schema: notification
+    create-schemas: true
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:1025}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SMTP_AUTH:false}
+          starttls:
+            enable: ${SMTP_STARTTLS:false}
+            required: ${SMTP_STARTTLS_REQUIRED:false}
 
 invox:
-  invoice-service-url: ${INVOICE_SERVICE_URL:http://localhost:8084}
+  security:
+    apim-assertion:
+      issuer: ${APIM_JWT_ISSUER:${APIM_ASSERTION_ISSUER:https://localhost:9443/oauth2/token}}
+      public-key-pem: ${APIM_ASSERTION_PUBLIC_KEY_PEM:}
+      public-key-path: ${APIM_ASSERTION_PUBLIC_KEY_PATH:}
+      jwks-uri: ${APIM_ASSERTION_JWKS_URI:}
+      expected-audience: ${APIM_ASSERTION_AUDIENCE:}
+    workspace-token:
+      issuer: ${WORKSPACE_TOKEN_ISSUER:invox-tenant-service}
+      jwks-uri: ${TENANT_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+    permit-all-paths:
+      - /actuator/health/**
+      - /actuator/info
+  services:
+    invoice-url: ${INVOICE_SERVICE_URL:http://localhost:8084}
+    invoice-connect-timeout-ms: ${INVOICE_SERVICE_CONNECT_TIMEOUT_MS:3000}
+    invoice-read-timeout-ms: ${INVOICE_SERVICE_READ_TIMEOUT_MS:5000}
+  pdf:
+    worker-concurrency: ${PDF_WORKER_CONCURRENCY:2}
+    max-per-tenant: ${PDF_MAX_PER_TENANT:2}
+    batch-size: ${PDF_BATCH_SIZE:4}
+    lease-seconds: ${PDF_LEASE_SECONDS:60}
+    base-backoff-seconds: ${PDF_BASE_BACKOFF_SECONDS:5}
+    max-backoff-seconds: ${PDF_MAX_BACKOFF_SECONDS:300}
+    max-attempts: ${PDF_MAX_ATTEMPTS:3}
+    artifact-ttl-hours: ${PDF_ARTIFACT_TTL_HOURS:24}
+    poll-interval-ms: ${PDF_POLL_INTERVAL_MS:2000}
+    reclaim-interval-ms: ${PDF_RECLAIM_INTERVAL_MS:15000}
+    scheduling-enabled: ${PDF_SCHEDULING_ENABLED:true}
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:no-reply@invox.local}
+    worker-concurrency: ${MAIL_WORKER_CONCURRENCY:2}
+    max-per-tenant: ${MAIL_MAX_PER_TENANT:2}
+    batch-size: ${MAIL_BATCH_SIZE:10}
+    lease-seconds: ${MAIL_LEASE_SECONDS:60}
+    base-backoff-seconds: ${MAIL_BASE_BACKOFF_SECONDS:5}
+    max-backoff-seconds: ${MAIL_MAX_BACKOFF_SECONDS:300}
+    max-attempts: ${MAIL_MAX_ATTEMPTS:3}
+    poll-interval-ms: ${MAIL_POLL_INTERVAL_MS:2000}
+    reclaim-interval-ms: ${MAIL_RECLAIM_INTERVAL_MS:15000}
+    scheduling-enabled: ${MAIL_SCHEDULING_ENABLED:true}
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
 
 management:
+  health:
+    mail:
+      enabled: ${MAIL_HEALTH_ENABLED:false}
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
   endpoints:
     web:
       exposure:
         include: health,info
   endpoint:
     health:
-      show-details: always
-
-logging:
-  level:
-    com.invox.notification: DEBUG
-    org.springframework.security: INFO
+      probes:
+        enabled: true
