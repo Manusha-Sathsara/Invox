@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -11,8 +12,11 @@ import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfi
 import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -160,7 +164,20 @@ public class InvoxSecurityAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean(type = "org.hibernate.context.spi.CurrentTenantIdentifierResolver")
         TenantIdentifierResolverImpl tenantIdentifierResolver() {
-            return new TenantIdentifierResolverImpl();
+            return new TenantIdentifierResolverImpl(false);
+        }
+
+        @Bean
+        @ConditionalOnBean(TenantIdentifierResolverImpl.class)
+        ApplicationListener<ContextRefreshedEvent> invoxTenantResolverReadyListener(
+                TenantIdentifierResolverImpl resolver,
+                ApplicationContext applicationContext
+        ) {
+            return event -> {
+                if (event.getApplicationContext() == applicationContext) {
+                    resolver.markReady();
+                }
+            };
         }
 
         @Configuration(proxyBeanMethods = false)

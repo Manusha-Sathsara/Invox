@@ -36,4 +36,21 @@ class TenantIdentifierResolverImplTest {
     void validatesExistingCurrentSessions() {
         assertThat(resolver.validateExistingCurrentSessions()).isTrue();
     }
+
+    @Test
+    void returnsNonRootBootstrapSentinelOnlyUntilMarkedReady() {
+        TenantIdentifierResolverImpl bootstrapResolver = new TenantIdentifierResolverImpl(false);
+
+        assertThat(bootstrapResolver.isReady()).isFalse();
+        assertThat(bootstrapResolver.resolveCurrentTenantIdentifier())
+                .isEqualTo(TenantIdentifierResolverImpl.BOOTSTRAP_TENANT_ID);
+        assertThat(bootstrapResolver.isRoot(TenantIdentifierResolverImpl.BOOTSTRAP_TENANT_ID)).isFalse();
+
+        bootstrapResolver.markReady();
+
+        assertThat(bootstrapResolver.isReady()).isTrue();
+        assertThatThrownBy(bootstrapResolver::resolveCurrentTenantIdentifier)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("TenantContext not set");
+    }
 }

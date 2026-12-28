@@ -315,6 +315,10 @@ class InvoxSecurityAutoConfigurationTest {
         withValidKeys().run(context -> {
             assertThat(context).hasNotFailed();
             TenantIdentifierResolverImpl resolver = context.getBean(TenantIdentifierResolverImpl.class);
+            assertThat(resolver.isReady()).isTrue();
+            assertThatThrownBy(resolver::resolveCurrentTenantIdentifier)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("TenantContext not set");
             HibernatePropertiesCustomizer customizer = context.getBean(HibernatePropertiesCustomizer.class);
 
             Map<String, Object> defaultProps = new HashMap<>();
