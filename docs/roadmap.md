@@ -33,10 +33,13 @@ Invox follows a 6-phase consolidation, security-hardening, UI redesign, and clou
 
 ---
 
-## Phase 3: Asgardeo Free + WSO2 APIM 4.7.0 Integration (Next 🔜)
-- Fix `@asgardeo/react` configuration (`clientId` prop, `https://api.asgardeo.io/t/invox`, presentation scopes `openid`, `profile`, `email`).
-- Lock down WSO2 APIM 4.7.0 `deployment.toml` CORS (exact SPA origins, no `*`), configure Asgardeo JWKS/Key Manager integration, and publish Invox OpenAPI definitions.
-- Verify live end-to-end OIDC PKCE → WSO2 APIM `X-JWT-Assertion` → `X-Workspace-Token` → downstream multi-tenant isolation.
+## Phase 3: Asgardeo Free + WSO2 APIM 4.7.0 Integration (Config & Guides Ready 🟡)
+- [x] Fix `@asgardeo/react` `0.25.x` configuration (`clientId`, `afterSignInUrl`, `afterSignOutUrl`, `https://api.asgardeo.io/t/invox`, presentation scopes `openid`, `profile`, `email` only; removed `as any` shim and `pixelaura` default).
+- [x] Create hardened `gateway/deployment.toml.template` (`encoding = "base64url"`, locked CORS + `X-Workspace-Token`/`Idempotency-Key`/`X-Correlation-Id`/`If-None-Match`, `[[apim.jwt.issuer]]` JWKS).
+- [x] Author 6 OpenAPI 3.0 specs under `gateway/apis/` matching Phase 2 endpoints (with `/api/v1/invoice-pdf` separated from `/api/v1/invoices`).
+- [x] Add `scripts/export-apim-cert.ps1`, `scripts/generate-workspace-keys.ps1`, `scripts/smoke-test-gateway.ps1` + `.gitignore` rules protecting `gateway/certs/`.
+- [x] Author step-by-step [setup-asgardeo-and-apim.md](setup-asgardeo-and-apim.md) tailored to the `invox` org and `D:\dev\wso2am-4.7.0`.
+- [ ] Manual live step: rotate legacy `pixelaura` M2M secret, switch `React frontend` Access Token Type → **`JWT`**, apply `deployment.toml`, run `smoke-test-gateway.ps1`, and smoke-test live PostgreSQL (`V1__init.sql` × 6, `customer-service` untyped-null search, `SKIP LOCKED`, `ON CONFLICT ... RETURNING`, `reset-environment.ps1`).
 
 ---
 

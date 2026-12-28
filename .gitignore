@@ -20,6 +20,16 @@ dist-ssr
 # Java & Maven
 target/
 *.class
+# Secrets & local key material (NEVER commit private keys or keystores)
+.env
+.env.local
+gateway/certs/*
+!gateway/certs/.gitkeep
+*.pem
+*.crt
+*.jks
+*.key
+*.p12
 *.jar
 *.war
 *.ear

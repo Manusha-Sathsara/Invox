@@ -1,0 +1,48 @@
+openapi: 3.0.3
+info:
+  title: Invox Payment API
+  version: 1.0.0
+  description: Idempotent payment ledger with reliable PENDING_SYNC reconciliation against invoice-service.
+servers:
+  - url: http://localhost:8085/api/v1/payments
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    WorkspaceToken: { name: X-Workspace-Token, in: header, required: true, schema: { type: string } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+security:
+  - bearerAuth: []
+paths:
+  /:
+    get:
+      summary: List/filter payments (paginated)
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }
+    post:
+      summary: Record idempotent payment
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses: { "201": { description: Applied }, "202": { description: Pending sync }, "409": { description: Conflict } }
+  /invoice/{invoiceId}:
+    get:
+      summary: List payments for an invoice
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: invoiceId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK } }
+  /{id}:
+    get:
+      summary: Get payment by ID
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "404": { description: Not found } }
+  /{id}/retry-sync:
+    post:
+      summary: Retry PENDING_SYNC payment against invoice-service
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: Applied }, "202": { description: Still pending }, "409": { description: Terminal state } }

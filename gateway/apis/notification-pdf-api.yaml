@@ -1,0 +1,73 @@
+openapi: 3.0.3
+info:
+  title: Invox Notification & Async PDF API
+  version: 1.0.0
+  description: |
+    PostgreSQL SKIP LOCKED async PDF generation queue (ETag/304 downloads, DLQ) and durable email outbox.
+    Gateway note: publish invoice PDF routes under APIM context /api/v1/invoice-pdf pointing to
+    backend http://localhost:8086/api/v1/invoices (avoids colliding with invoice-service's /api/v1/invoices),
+    and notification routes under /api/v1/notifications pointing to http://localhost:8086/api/v1/notifications.
+servers:
+  - url: http://localhost:8086/api/v1
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    WorkspaceToken: { name: X-Workspace-Token, in: header, required: true, schema: { type: string } }
+    IfNoneMatch: { name: If-None-Match, in: header, required: false, schema: { type: string } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: false, schema: { type: string } }
+security:
+  - bearerAuth: []
+paths:
+  /invoices/{invoiceId}/pdf/jobs:
+    post:
+      summary: Enqueue async PDF render job (idempotent per invoice version)
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: invoiceId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "202": { description: Queued }, "200": { description: Ready cached job } }
+  /invoices/{invoiceId}/pdf/jobs/{jobId}:
+    get:
+      summary: Poll PDF job status
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: invoiceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "404": { description: Not found } }
+  /invoices/{invoiceId}/pdf/jobs/{jobId}/download:
+    get:
+      summary: Download rendered PDF (supports ETag / If-None-Match 304)
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { $ref: "#/components/parameters/IfNoneMatch" }
+        - { name: invoiceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: PDF bytes }
+        "304": { description: Not Modified }
+        "404": { description: Missing or expired }
+        "409": { description: Job not ready }
+  /notifications/pdf-jobs/dlq:
+    get:
+      summary: List DEAD_LETTER PDF jobs for tenant
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }
+  /notifications/pdf-jobs/{jobId}/retry:
+    post:
+      summary: Requeue DEAD_LETTER PDF job
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "409": { description: Not in DLQ } }
+  /notifications/emails/invoice-issued:
+    post:
+      summary: Enqueue invoice-issued email (durable outbox)
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses: { "202": { description: Accepted } }
+  /notifications/emails:
+    get:
+      summary: List tenant email delivery log
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }

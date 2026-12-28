@@ -1,0 +1,57 @@
+openapi: 3.0.3
+info:
+  title: Invox Customer API
+  version: 1.0.0
+  description: Tenant-isolated customer registry with soft-archive and search.
+servers:
+  - url: http://localhost:8082/api/v1/customers
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    WorkspaceToken: { name: X-Workspace-Token, in: header, required: true, schema: { type: string } }
+security:
+  - bearerAuth: []
+paths:
+  /:
+    get:
+      summary: Search/list customers (paginated)
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }
+    post:
+      summary: Create customer
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "201": { description: Created } }
+  /{id}:
+    get:
+      summary: Get customer by ID
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "404": { description: Not found } }
+    put:
+      summary: Update customer
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "404": { description: Not found } }
+    delete:
+      summary: Soft-archive customer
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "204": { description: Archived } }
+  /{id}/archive:
+    post:
+      summary: Soft-archive customer
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK } }
+  /{id}/restore:
+    post:
+      summary: Restore archived customer
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK } }

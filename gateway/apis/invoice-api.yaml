@@ -1,0 +1,80 @@
+openapi: 3.0.3
+info:
+  title: Invox Invoice API
+  version: 1.0.0
+  description: Invoices, immutable snapshots, atomic sequential numbering, lifecycle, idempotent payment recording, and analytics.
+servers:
+  - url: http://localhost:8084/api/v1/invoices
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    WorkspaceToken: { name: X-Workspace-Token, in: header, required: true, schema: { type: string } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: false, schema: { type: string } }
+security:
+  - bearerAuth: []
+paths:
+  /:
+    get:
+      summary: List/filter invoices (paginated)
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }
+    post:
+      summary: Create draft invoice
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "201": { description: Created }, "409": { description: Mixed currency } }
+  /analytics/summary:
+    get:
+      summary: Dashboard analytics summary (range=30d|6m|12m)
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: range, in: query, schema: { type: string, enum: [30d, 6m, 12m] } }
+      responses: { "200": { description: OK } }
+  /{id}:
+    get:
+      summary: Get invoice by ID
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "404": { description: Not found } }
+    put:
+      summary: Update draft invoice
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "409": { description: Not draft or stale version } }
+    delete:
+      summary: Delete draft invoice
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "204": { description: Deleted }, "409": { description: Not draft } }
+  /{id}/issue:
+    post:
+      summary: Issue draft invoice with atomic tenant number
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "409": { description: Invalid state } }
+  /{id}/void:
+    post:
+      summary: Void unpaid issued invoice
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "409": { description: Invalid state } }
+  /{id}/duplicate:
+    post:
+      summary: Duplicate invoice as fresh draft
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "201": { description: Created } }
+  /{id}/record-payment:
+    post:
+      summary: Record payment against invoice (idempotent)
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "400": { description: Overpayment }, "409": { description: Conflict } }

@@ -84,13 +84,13 @@ export function LandingPage() {
       if (typeof window !== 'undefined') {
         sessionStorage.setItem('pkce_verifier', verifier)
       }
-      const redirectUri = encodeURIComponent(asgardeoConfig.signInRedirectURL)
-      const authUrl = `${asgardeoConfig.baseUrl}/oauth2/authorize?client_id=${asgardeoConfig.clientID}&response_type=code&scope=${encodeURIComponent(asgardeoConfig.scope.join(' '))}&redirect_uri=${redirectUri}&code_challenge=${challenge}&code_challenge_method=S256&prompt=login`
+      const redirectUri = encodeURIComponent(asgardeoConfig.afterSignInUrl)
+      const authUrl = `${asgardeoConfig.baseUrl}/oauth2/authorize?client_id=${asgardeoConfig.clientId}&response_type=code&scope=${encodeURIComponent(asgardeoConfig.scope.join(' '))}&redirect_uri=${redirectUri}&code_challenge=${challenge}&code_challenge_method=S256&prompt=login`
       window.location.href = authUrl
     } catch (e) {
       console.warn('PKCE generation error, fallback:', e)
-      const redirectUri = encodeURIComponent(asgardeoConfig.signInRedirectURL)
-      window.location.href = `${asgardeoConfig.baseUrl}/oauth2/authorize?client_id=${asgardeoConfig.clientID}&response_type=code&scope=${encodeURIComponent(asgardeoConfig.scope.join(' '))}&redirect_uri=${redirectUri}&prompt=login`
+      const redirectUri = encodeURIComponent(asgardeoConfig.afterSignInUrl)
+      window.location.href = `${asgardeoConfig.baseUrl}/oauth2/authorize?client_id=${asgardeoConfig.clientId}&response_type=code&scope=${encodeURIComponent(asgardeoConfig.scope.join(' '))}&redirect_uri=${redirectUri}&prompt=login`
     }
   }
 

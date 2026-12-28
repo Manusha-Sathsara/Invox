@@ -1,0 +1,150 @@
+openapi: 3.0.3
+info:
+  title: Invox Tenant & RBAC API
+  version: 1.0.0
+  description: Workspaces, memberships, invitations, ownership transfer, X-Workspace-Token minting, and audit logs.
+servers:
+  - url: http://localhost:8081/api/v1/tenants
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    WorkspaceToken:
+      name: X-Workspace-Token
+      in: header
+      required: true
+      schema: { type: string }
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      schema: { type: string }
+security:
+  - bearerAuth: []
+paths:
+  /:
+    post:
+      summary: Create workspace (identity-only)
+      responses: { "201": { description: Created } }
+  /my-workspaces:
+    get:
+      summary: List active workspaces for current user (identity-only)
+      responses: { "200": { description: OK } }
+  /check-slug/{slug}:
+    get:
+      summary: Check workspace slug availability (identity-only)
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses: { "200": { description: OK } }
+  /{slug}/context-token:
+    post:
+      summary: Mint short-lived RS256 X-Workspace-Token (identity-only)
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses: { "200": { description: OK }, "403": { description: Forbidden } }
+  /invitations/me:
+    get:
+      summary: Pending invitations for authenticated user email (identity-only)
+      responses: { "200": { description: OK } }
+  /invitations/accept:
+    post:
+      summary: Accept invitation by token or invitationId (identity-only)
+      responses: { "200": { description: OK }, "403": { description: Email mismatch }, "410": { description: Expired } }
+  /invitations/{id}/decline:
+    post:
+      summary: Decline invitation (identity-only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK } }
+  /current:
+    get:
+      summary: Get current workspace profile
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }
+    put:
+      summary: Update current workspace settings
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK }, "409": { description: Currency locked } }
+    delete:
+      summary: Soft-delete current workspace (Owner only)
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "204": { description: Deleted } }
+  /current/currency-lock:
+    post:
+      summary: Lock workspace currency after first issued invoice
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }
+  /current/members:
+    get:
+      summary: List workspace members (paginated, filterable)
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }
+  /current/members/leave:
+    post:
+      summary: Leave current workspace (last Owner blocked)
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "204": { description: Left }, "409": { description: Last Owner } }
+  /current/members/{membershipId}:
+    delete:
+      summary: Soft-remove member
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: membershipId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "204": { description: Removed }, "409": { description: Last Owner } }
+  /current/members/{membershipId}/role:
+    patch:
+      summary: Update member role
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: membershipId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "403": { description: Forbidden }, "409": { description: Last Owner } }
+  /current/members/{membershipId}/suspend:
+    post:
+      summary: Suspend member
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: membershipId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "409": { description: Last Owner } }
+  /current/members/{membershipId}/reactivate:
+    post:
+      summary: Reactivate suspended member
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: membershipId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK } }
+  /current/ownership/transfer:
+    post:
+      summary: Atomically transfer workspace ownership
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }
+  /current/invitations:
+    get:
+      summary: List workspace invitations
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }
+    post:
+      summary: Create invitation (returns inviteUrl once)
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "201": { description: Created }, "409": { description: Duplicate or suspended } }
+  /current/invitations/{id}/resend:
+    post:
+      summary: Rotate token hash and extend expiry by 7 days
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK } }
+  /current/invitations/{id}:
+    delete:
+      summary: Revoke invitation
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "204": { description: Revoked } }
+  /current/audit-logs:
+    get:
+      summary: List immutable tenant audit logs
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }

@@ -83,3 +83,17 @@ Real issues diagnosed during Invox consolidation and Phase 0 setup, along with r
 ## 15. Zombie Worker Lease Overwrites & Expired PDF Artifact Metadata
 - **Symptom:** (a) A stalled worker waking up after its lease expired could overwrite a reclaimed job's `READY`/`SENT`/retry state; (b) re-enqueueing a `READY` PDF job whose `pdf_artifacts` row had expired returned `200 OK` with stale metadata pointing to a missing binary.
 - **Fix (commit `3e3f380`):** Added `locked_by = ?` fencing to `markReady`, `markSent`, `markFailedOrDeadLetter`, and `SELECT_ATTEMPTS_SQL` on both queues (returning `boolean` so workers log and exit on lost leases), and added `PdfJobQueue.resetReadyToPending(...)` triggered in `PdfJobService` whenever `pdfStoragePort.load(...)` returns empty.
+
+## 16. WSO2 APIM `X-JWT-Assertion` Fails `SignedJWT.parse` (`encoding = "base64"`)
+- **Symptom:** Microservices return `401` on valid gateway calls carrying `X-JWT-Assertion`.
+- **Root Cause:** WSO2 APIM defaults `[apim.jwt].encoding` to standard `base64` (`+`, `/`, `=`), whereas RFC 7515 / Nimbus JOSE (`invox-common-security`) requires `base64url`.
+- **Fix:** Set `encoding = "base64url"` under `[apim.jwt]` in `deployment.toml` (see `gateway/deployment.toml.template`).
+
+## 17. Asgardeo SPA Access Token Rejected by APIM (`Opaque` vs `JWT`)
+- **Symptom:** Browser login succeeds via Asgardeo, but WSO2 APIM rejects `Authorization: Bearer ...` with `401` when validating via JWKS.
+- **Root Cause:** New SPAs in Asgardeo default to **Opaque** access tokens rather than self-contained **JWT** tokens.
+- **Fix:** In Asgardeo Console → Applications → `React frontend` → **Protocol**, switch **Access Token Type** to **`JWT`**.
+
+## 18. Browser CORS Preflight (`OPTIONS`) Fails on `X-Workspace-Token` / `Idempotency-Key`
+- **Symptom:** Gateway calls work in `curl` but fail in browsers with CORS header errors.
+- **Fix:** Lock `[apim.cors].allow_origins` to exact SPA origins (`["http://localhost:5173"]` locally) and list `"X-Workspace-Token"`, `"Idempotency-Key"`, `"X-Correlation-Id"`, and `"If-None-Match"` in `allow_headers`.
