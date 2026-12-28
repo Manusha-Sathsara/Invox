@@ -1,8 +1,11 @@
 package com.invox.payment;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.invox.payment.dto.PaymentResponse;
 import com.invox.payment.entity.PaymentMethod;
 import com.invox.payment.entity.PaymentStatus;
+import com.invox.payment.service.PaymentPersistenceService;
+import com.invox.security.TenantContext;
 import com.invox.security.WorkspaceRole;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -124,6 +127,9 @@ class PaymentServiceIntegrationTest {
 
     @Autowired
     private MockRestServiceServer mockServer;
+
+    @Autowired
+    private PaymentPersistenceService persistenceService;
 
     @BeforeEach
     void resetState() {
@@ -628,6 +634,163 @@ class PaymentServiceIntegrationTest {
                 new BigDecimal("10.00"), "CARD", Date.valueOf(LocalDate.now()),
                 "APPLIED", 1, "sub", 0L, Timestamp.from(now), Timestamp.from(now)
         )).isInstanceOf(DataIntegrityViolationException.class);
+
+        mockServer.verify();
+    }
+
+    @Test
+    void appliedStateIsTerminalAndGuardsAgainstRegression() throws Exception {
+        UUID invoiceId = UUID.randomUUID();
+        String apim = apimJwt("acct-1", "acct@t1.test");
+        String ws = workspaceJwt("acct-1", TENANT_1, WorkspaceRole.ACCOUNTANT);
+
+        mockServer.expect(ExpectedCount.once(),
+                        requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + invoiceId + "/record-payment"))
+                .andRespond(withStatus(HttpStatus.OK).contentType(MediaType.APPLICATION_JSON).body("{}"));
+
+        MvcResult created = mockMvc.perform(post("/api/v1/payments")
+                        .header("X-JWT-Assertion", apim)
+                        .header("X-Workspace-Token", ws)
+                        .header("Idempotency-Key", "pay-terminal-applied")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentPayload(
+                                invoiceId, new BigDecimal("45.00"), PaymentMethod.CARD, "TERM-1", LocalDate.of(2026, 12, 24), null
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("APPLIED"))
+                .andExpect(jsonPath("$.syncAttempts").value(1))
+                .andReturn();
+        UUID paymentId = UUID.fromString(objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText());
+
+        TenantContext.set(TENANT_1, "acct-1", "acct@t1.test", WorkspaceRole.ACCOUNTANT);
+        try {
+            PaymentResponse afterApplied = persistenceService.markApplied(paymentId);
+            assertThat(afterApplied.getStatus()).isEqualTo(PaymentStatus.APPLIED);
+            assertThat(afterApplied.getSyncAttempts()).isEqualTo(1);
+            assertThat(afterApplied.getLastSyncError()).isNull();
+
+            PaymentResponse afterPending = persistenceService.markPendingSync(paymentId, "stale 503");
+            assertThat(afterPending.getStatus()).isEqualTo(PaymentStatus.APPLIED);
+            assertThat(afterPending.getSyncAttempts()).isEqualTo(1);
+            assertThat(afterPending.getLastSyncError()).isNull();
+
+            PaymentResponse afterFailed = persistenceService.markFailed(paymentId, "stale 409");
+            assertThat(afterFailed.getStatus()).isEqualTo(PaymentStatus.APPLIED);
+            assertThat(afterFailed.getSyncAttempts()).isEqualTo(1);
+            assertThat(afterFailed.getLastSyncError()).isNull();
+        } finally {
+            TenantContext.clear();
+        }
+
+        mockServer.verify();
+    }
+
+    @Test
+    void rateLimitAndTimeout4xxRemainPendingSyncAndAuth4xxOnRetryRemainsRetryable() throws Exception {
+        String apim = apimJwt("acct-1", "acct@t1.test");
+        String ws = workspaceJwt("acct-1", TENANT_1, WorkspaceRole.ACCOUNTANT);
+
+        // 429 Too Many Requests -> 202 PENDING_SYNC
+        UUID inv429 = UUID.randomUUID();
+        mockServer.expect(ExpectedCount.once(),
+                        requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + inv429 + "/record-payment"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+
+        mockMvc.perform(post("/api/v1/payments")
+                        .header("X-JWT-Assertion", apim)
+                        .header("X-Workspace-Token", ws)
+                        .header("Idempotency-Key", "pay-429")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentPayload(
+                                inv429, new BigDecimal("15.00"), PaymentMethod.CARD, null, LocalDate.of(2026, 12, 24), null
+                        ))))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("PENDING_SYNC"))
+                .andExpect(jsonPath("$.syncAttempts").value(1))
+                .andExpect(jsonPath("$.lastSyncError", containsString("429")));
+
+        mockServer.verify();
+        mockServer.reset();
+
+        // 408 Request Timeout -> 202 PENDING_SYNC
+        UUID inv408 = UUID.randomUUID();
+        mockServer.expect(ExpectedCount.once(),
+                        requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + inv408 + "/record-payment"))
+                .andRespond(withStatus(HttpStatus.REQUEST_TIMEOUT));
+
+        MvcResult pending408 = mockMvc.perform(post("/api/v1/payments")
+                        .header("X-JWT-Assertion", apim)
+                        .header("X-Workspace-Token", ws)
+                        .header("Idempotency-Key", "pay-408")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentPayload(
+                                inv408, new BigDecimal("16.00"), PaymentMethod.BANK_TRANSFER, null, LocalDate.of(2026, 12, 24), null
+                        ))))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("PENDING_SYNC"))
+                .andExpect(jsonPath("$.syncAttempts").value(1))
+                .andExpect(jsonPath("$.lastSyncError", containsString("408")))
+                .andReturn();
+        String paymentId = objectMapper.readTree(pending408.getResponse().getContentAsString()).get("id").asText();
+
+        // 401 Unauthorized on retry-sync -> propagates 401 and leaves payment PENDING_SYNC
+        mockServer.verify();
+        mockServer.reset();
+        mockServer.expect(ExpectedCount.once(),
+                        requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + inv408 + "/record-payment"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED)
+                        .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                        .body("{\"title\":\"Unauthorized\",\"status\":401,\"detail\":\"Token expired\"}"));
+
+        mockMvc.perform(post("/api/v1/payments/{id}/retry-sync", paymentId)
+                        .header("X-JWT-Assertion", apim)
+                        .header("X-Workspace-Token", ws))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("Token expired"));
+
+        mockMvc.perform(get("/api/v1/payments/{id}", paymentId)
+                        .header("X-JWT-Assertion", apim)
+                        .header("X-Workspace-Token", ws))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_SYNC"))
+                .andExpect(jsonPath("$.syncAttempts").value(1));
+
+        // 403 Forbidden on retry-sync -> propagates 403 and leaves payment PENDING_SYNC
+        mockServer.verify();
+        mockServer.reset();
+        mockServer.expect(ExpectedCount.once(),
+                        requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + inv408 + "/record-payment"))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN)
+                        .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                        .body("{\"title\":\"Forbidden\",\"status\":403,\"detail\":\"Insufficient role\"}"));
+
+        mockMvc.perform(post("/api/v1/payments/{id}/retry-sync", paymentId)
+                        .header("X-JWT-Assertion", apim)
+                        .header("X-Workspace-Token", ws))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value("Insufficient role"));
+
+        mockMvc.perform(get("/api/v1/payments/{id}", paymentId)
+                        .header("X-JWT-Assertion", apim)
+                        .header("X-Workspace-Token", ws))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_SYNC"))
+                .andExpect(jsonPath("$.syncAttempts").value(1));
+
+        // Retrying again with valid token succeeds -> transitions to APPLIED!
+        mockServer.verify();
+        mockServer.reset();
+        mockServer.expect(ExpectedCount.once(),
+                        requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + inv408 + "/record-payment"))
+                .andRespond(withStatus(HttpStatus.OK).contentType(MediaType.APPLICATION_JSON).body("{}"));
+
+        mockMvc.perform(post("/api/v1/payments/{id}/retry-sync", paymentId)
+                        .header("X-JWT-Assertion", apim)
+                        .header("X-Workspace-Token", ws))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"))
+                .andExpect(jsonPath("$.syncAttempts").value(2))
+                .andExpect(jsonPath("$.lastSyncError").isEmpty());
 
         mockServer.verify();
     }

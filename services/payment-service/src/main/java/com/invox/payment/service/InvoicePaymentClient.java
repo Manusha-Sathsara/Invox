@@ -71,6 +71,13 @@ public class InvoicePaymentClient {
             return new SyncResult.Applied();
         } catch (RestClientResponseException ex) {
             HttpStatusCode status = ex.getStatusCode();
+            if (status.value() == HttpStatus.REQUEST_TIMEOUT.value()
+                    || status.value() == HttpStatus.TOO_MANY_REQUESTS.value()) {
+                String sanitized = sanitizeError("invoice-service returned HTTP " + status.value());
+                log.warn("Transient upstream failure syncing payment invoiceId={} status={} correlationId={}",
+                        invoiceId, status.value(), correlationId);
+                return new SyncResult.TransientFailure(sanitized);
+            }
             if (status.is4xxClientError()) {
                 ProblemDetail problem = toProblemDetail(status, ex.getResponseBodyAsString());
                 log.warn("invoice-service rejected payment invoiceId={} status={} correlationId={} detail={}",

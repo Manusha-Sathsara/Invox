@@ -69,6 +69,9 @@ public class PaymentPersistenceService {
     @Transactional
     public PaymentResponse markApplied(UUID paymentId) {
         Payment payment = findByIdOrThrow(paymentId);
+        if (payment.getStatus() == PaymentStatus.APPLIED) {
+            return PaymentResponse.from(payment);
+        }
         payment.setStatus(PaymentStatus.APPLIED);
         payment.setSyncAttempts(payment.getSyncAttempts() + 1);
         payment.setLastSyncError(null);
@@ -78,6 +81,9 @@ public class PaymentPersistenceService {
     @Transactional
     public PaymentResponse markPendingSync(UUID paymentId, String sanitizedError) {
         Payment payment = findByIdOrThrow(paymentId);
+        if (payment.getStatus() != PaymentStatus.PENDING_SYNC) {
+            return PaymentResponse.from(payment);
+        }
         payment.setStatus(PaymentStatus.PENDING_SYNC);
         payment.setSyncAttempts(payment.getSyncAttempts() + 1);
         payment.setLastSyncError(sanitizedError);
@@ -87,6 +93,9 @@ public class PaymentPersistenceService {
     @Transactional
     public PaymentResponse markFailed(UUID paymentId, String sanitizedError) {
         Payment payment = findByIdOrThrow(paymentId);
+        if (payment.getStatus() != PaymentStatus.PENDING_SYNC) {
+            return PaymentResponse.from(payment);
+        }
         payment.setStatus(PaymentStatus.FAILED);
         payment.setSyncAttempts(payment.getSyncAttempts() + 1);
         payment.setLastSyncError(sanitizedError);

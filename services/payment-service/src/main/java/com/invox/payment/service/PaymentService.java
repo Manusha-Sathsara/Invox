@@ -171,16 +171,22 @@ public class PaymentService {
             case SyncResult.Applied ignored ->
                     new PaymentResult(persistenceService.markApplied(existing.getId()), HttpStatus.OK, false);
             case SyncResult.ClientRejected rejected -> {
+                int code = rejected.status().value();
+                if (code == HttpStatus.UNAUTHORIZED.value() || code == HttpStatus.FORBIDDEN.value()) {
+                    throw new UpstreamClientException(rejected.status(), rejected.problemDetail());
+                }
                 String error = InvoicePaymentClient.sanitizeError(rejected.problemDetail().getDetail());
-                persistenceService.markFailed(existing.getId(), error);
+                PaymentResponse updated = persistenceService.markFailed(existing.getId(), error);
+                if (updated.getStatus() == PaymentStatus.APPLIED) {
+                    yield new PaymentResult(updated, HttpStatus.OK, false);
+                }
                 throw new UpstreamClientException(rejected.status(), rejected.problemDetail());
             }
-            case SyncResult.TransientFailure failure ->
-                    new PaymentResult(
-                            persistenceService.markPendingSync(existing.getId(), failure.sanitizedError()),
-                            HttpStatus.ACCEPTED,
-                            false
-                    );
+            case SyncResult.TransientFailure failure -> {
+                PaymentResponse updated = persistenceService.markPendingSync(existing.getId(), failure.sanitizedError());
+                HttpStatus status = updated.getStatus() == PaymentStatus.APPLIED ? HttpStatus.OK : HttpStatus.ACCEPTED;
+                yield new PaymentResult(updated, status, false);
+            }
         };
     }
 
