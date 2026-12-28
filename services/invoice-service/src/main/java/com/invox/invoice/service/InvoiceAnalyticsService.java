@@ -154,9 +154,13 @@ public class InvoiceAnalyticsService {
 
     private String resolveCurrency(List<Invoice> activeInvoices) {
         if (!activeInvoices.isEmpty()) {
-            return activeInvoices.getFirst().getCurrency();
+            return activeInvoices.stream()
+                    .min(Comparator.comparing(Invoice::getCreatedAt).thenComparing(Invoice::getId))
+                    .map(Invoice::getCurrency)
+                    .orElse("USD");
         }
-        return invoiceRepository.findFirstByOrderByCreatedAtAsc()
+        return invoiceRepository.findFirstByStatusNotOrderByCreatedAtAscIdAsc(InvoiceStatus.VOID)
+                .or(invoiceRepository::findFirstByOrderByCreatedAtAscIdAsc)
                 .map(Invoice::getCurrency)
                 .orElse("USD");
     }

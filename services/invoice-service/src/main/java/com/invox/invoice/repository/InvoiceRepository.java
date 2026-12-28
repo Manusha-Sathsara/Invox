@@ -24,5 +24,9 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID>, JpaSpec
 
     List<Invoice> findByStatusNotIn(Collection<InvoiceStatus> statuses);
 
-    Optional<Invoice> findFirstByOrderByCreatedAtAsc();
+    Optional<Invoice> findFirstByStatusNotOrderByCreatedAtAscIdAsc(InvoiceStatus status);
+
+    Optional<Invoice> findFirstByStatusNotAndIdNotOrderByCreatedAtAscIdAsc(InvoiceStatus status, UUID id);
+
+    Optional<Invoice> findFirstByOrderByCreatedAtAscIdAsc();
 }

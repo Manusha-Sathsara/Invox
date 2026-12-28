@@ -172,7 +172,7 @@ class InvoiceServiceIntegrationTest {
 
         // dueDate < issueDate -> 400
         Map<String, Object> badDates = invoicePayload(
-                UUID.randomUUID(), "Acme Corp", null, null, "USD",
+                UUID.randomUUID(), "Acme Corp", null, null, "EUR",
                 today, today.minusDays(1), "0.00", List.of(item2)
         );
         mockMvc.perform(post("/api/v1/invoices")
@@ -185,7 +185,7 @@ class InvoiceServiceIntegrationTest {
 
         // discountAmount > subtotal -> 400
         Map<String, Object> badDiscount = invoicePayload(
-                UUID.randomUUID(), "Acme Corp", null, null, "USD",
+                UUID.randomUUID(), "Acme Corp", null, null, "EUR",
                 today, today.plusDays(7), "20.01", List.of(item2)
         );
         mockMvc.perform(post("/api/v1/invoices")
@@ -198,7 +198,7 @@ class InvoiceServiceIntegrationTest {
 
         // 100% discount (0% tax) -> totalAmount 0.00 can be created and issued; positive payment rejected
         Map<String, Object> zeroTotalPayload = invoicePayload(
-                UUID.randomUUID(), "Zero Co", null, null, "USD",
+                UUID.randomUUID(), "Zero Co", null, null, "EUR",
                 today, today.plusDays(7), "20.00",
                 List.of(itemPayload("FREE", "Promo", "unit", "1.000", "20.00", "0.00"))
         );
@@ -728,6 +728,21 @@ class InvoiceServiceIntegrationTest {
                 .andExpect(jsonPath("$.size").value(100))
                 .andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].id").value(t1Id.toString()));
+
+        // Mixed-currency guard: creating a EUR invoice in a USD tenant -> 409 Conflict
+        Map<String, Object> eurPayload = invoicePayload(
+                UUID.randomUUID(), "Euro Co", null, null, "EUR",
+                today, today.plusDays(15), "0.00",
+                List.of(itemPayload("E1", "Item E", "unit", "1.000", "25.00", "0.00"))
+        );
+        mockMvc.perform(post("/api/v1/invoices")
+                        .header("X-JWT-Assertion", t1Apim)
+                        .header("X-Workspace-Token", t1Ws)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(eurPayload)))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.detail").value("Workspace uses a single currency (USD)"));
 
         // Literal %_ search + customerId + date range filters
         mockMvc.perform(get("/api/v1/invoices")

@@ -7,7 +7,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -133,17 +132,13 @@ public class InvoiceSequenceService {
         }
         synchronized (this) {
             if (this.postgres == null) {
-                DataSource ds = jdbcTemplate.getDataSource();
-                if (ds == null) {
-                    throw new IllegalStateException("DataSource is not configured");
-                }
-                try (Connection conn = ds.getConnection()) {
-                    String product = conn.getMetaData().getDatabaseProductName();
-                    this.postgres = product != null && product.toLowerCase(Locale.ROOT).contains("postgresql");
-                    log.debug("InvoiceSequenceService detected database product='{}', postgres={}", product, this.postgres);
-                } catch (SQLException ex) {
-                    throw new IllegalStateException("Failed to detect database product name", ex);
-                }
+                // Reuse the active Spring-managed transactional connection via JdbcTemplate/DataSourceUtils
+                // so cold-start concurrent bursts never block acquiring a second pool connection.
+                String product = jdbcTemplate.execute(
+                        (Connection conn) -> conn.getMetaData().getDatabaseProductName()
+                );
+                this.postgres = product != null && product.toLowerCase(Locale.ROOT).contains("postgresql");
+                log.debug("InvoiceSequenceService detected database product='{}', postgres={}", product, this.postgres);
             }
             return this.postgres;
         }

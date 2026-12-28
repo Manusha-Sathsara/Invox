@@ -71,6 +71,7 @@ public class InvoiceService {
     @Transactional
     public InvoiceResponse createInvoice(InvoiceRequest request) {
         validateDates(request.getIssueDate(), request.getDueDate());
+        enforceSingleCurrency(normalizeCurrency(request.getCurrency()), null);
         String sub = requireUserSub();
 
         Invoice invoice = new Invoice();
@@ -95,6 +96,7 @@ public class InvoiceService {
             throw new ObjectOptimisticLockingFailureException(Invoice.class, id);
         }
         validateDates(request.getIssueDate(), request.getDueDate());
+        enforceSingleCurrency(normalizeCurrency(request.getCurrency()), id);
 
         applyDraftFields(invoice, request);
         Invoice saved = invoiceRepository.saveAndFlush(invoice);
@@ -348,6 +350,18 @@ public class InvoiceService {
         invoice.setDiscountAmount(discount);
         invoice.setTaxTotal(taxTotal);
         invoice.setTotalAmount(totalAmount);
+    }
+
+    private void enforceSingleCurrency(String requestedCurrency, UUID excludeInvoiceId) {
+        Optional<Invoice> existing = excludeInvoiceId == null
+                ? invoiceRepository.findFirstByStatusNotOrderByCreatedAtAscIdAsc(InvoiceStatus.VOID)
+                : invoiceRepository.findFirstByStatusNotAndIdNotOrderByCreatedAtAscIdAsc(InvoiceStatus.VOID, excludeInvoiceId);
+        if (existing.isPresent()) {
+            String workspaceCurrency = existing.get().getCurrency();
+            if (!workspaceCurrency.equals(requestedCurrency)) {
+                throw new ConflictException("Workspace uses a single currency (" + workspaceCurrency + ")");
+            }
+        }
     }
 
     private Invoice findOrThrow(UUID id) {
