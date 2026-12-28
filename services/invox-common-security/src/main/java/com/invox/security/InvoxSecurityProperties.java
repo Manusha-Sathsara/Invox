@@ -72,6 +72,7 @@ public class InvoxSecurityProperties {
     public static class TokenSource {
 
         private String issuer;
+        private String expectedAudience;
         private String publicKeyPem;
         private String publicKeyPath;
         private String jwksUri;
@@ -94,6 +95,14 @@ public class InvoxSecurityProperties {
 
         public void setIssuer(String issuer) {
             this.issuer = issuer;
+        }
+
+        public String getExpectedAudience() {
+            return expectedAudience;
+        }
+
+        public void setExpectedAudience(String expectedAudience) {
+            this.expectedAudience = expectedAudience;
         }
 
         public String getPublicKeyPem() {

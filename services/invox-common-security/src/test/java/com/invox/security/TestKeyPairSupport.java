@@ -26,6 +26,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -120,6 +121,41 @@ public final class TestKeyPairSupport {
                 nbf,
                 customClaims
         );
+    }
+
+    public static String signRs256WithAudience(
+            KeyPair keyPair,
+            String kid,
+            String issuer,
+            String sub,
+            List<String> audience,
+            Instant exp
+    ) {
+        try {
+            JWSHeader.Builder headerBuilder = new JWSHeader.Builder(JWSAlgorithm.RS256);
+            if (kid != null) {
+                headerBuilder.keyID(kid);
+            }
+            JWTClaimsSet.Builder claimsBuilder = new JWTClaimsSet.Builder()
+                    .issueTime(Date.from(Instant.now()));
+            if (issuer != null) {
+                claimsBuilder.issuer(issuer);
+            }
+            if (sub != null) {
+                claimsBuilder.subject(sub);
+            }
+            if (audience != null) {
+                claimsBuilder.audience(audience);
+            }
+            if (exp != null) {
+                claimsBuilder.expirationTime(Date.from(exp));
+            }
+            SignedJWT signedJwt = new SignedJWT(headerBuilder.build(), claimsBuilder.build());
+            signedJwt.sign(new RSASSASigner(keyPair.getPrivate()));
+            return signedJwt.serialize();
+        } catch (JOSEException ex) {
+            throw new IllegalStateException("Failed to sign RSA JWT with audience", ex);
+        }
     }
 
     public static String signRsaWithAlgorithm(

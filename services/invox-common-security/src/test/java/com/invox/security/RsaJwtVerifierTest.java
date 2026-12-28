@@ -207,6 +207,87 @@ class RsaJwtVerifierTest {
     }
 
     @Test
+    void coldStartUnknownKidFetchesJwksOnlyOnce() throws Exception {
+        KeyPair knownKey = TestKeyPairSupport.generateRsaKeyPair();
+        KeyPair unknownKey = TestKeyPairSupport.generateRsaKeyPair();
+        String jwksJson = new JWKSet(List.of(
+                TestKeyPairSupport.toRsaJwk(knownKey, "kid-known")
+        )).toString(true);
+
+        AtomicInteger requestCount = new AtomicInteger();
+        HttpServer server = startJwksServer(jwksJson, requestCount);
+        try {
+            InvoxSecurityProperties.TokenSource source = new InvoxSecurityProperties.TokenSource();
+            source.setIssuer(ISSUER);
+            source.setHeaderName("X-JWT-Assertion");
+            source.setJwksUri("http://127.0.0.1:" + server.getAddress().getPort() + "/oauth2/jwks");
+            source.setJwksCacheSeconds(300);
+
+            RsaJwtVerifier verifier = new RsaJwtVerifier("apim-assertion", source, 30);
+
+            String firstUnknown = TestKeyPairSupport.signRs256(
+                    unknownKey, "kid-unknown-cold", ISSUER, "user-1", null,
+                    null, null, Instant.now().plusSeconds(300), null, Map.of()
+            );
+            String secondUnknown = TestKeyPairSupport.signRs256(
+                    unknownKey, "kid-unknown-cold-2", ISSUER, "user-2", null,
+                    null, null, Instant.now().plusSeconds(300), null, Map.of()
+            );
+
+            assertThatThrownBy(() -> verifier.verify(firstUnknown))
+                    .isInstanceOf(JwtVerificationException.class);
+            assertThat(requestCount.get()).isEqualTo(1);
+
+            assertThatThrownBy(() -> verifier.verify(secondUnknown))
+                    .isInstanceOf(JwtVerificationException.class);
+            assertThat(requestCount.get()).isEqualTo(1);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void postTtlExpiryUnknownKidFetchesJwksOnlyOnce() throws Exception {
+        KeyPair knownKey = TestKeyPairSupport.generateRsaKeyPair();
+        KeyPair unknownKey = TestKeyPairSupport.generateRsaKeyPair();
+        String jwksJson = new JWKSet(List.of(
+                TestKeyPairSupport.toRsaJwk(knownKey, "kid-known")
+        )).toString(true);
+
+        AtomicInteger requestCount = new AtomicInteger();
+        HttpServer server = startJwksServer(jwksJson, requestCount);
+        try {
+            InvoxSecurityProperties.TokenSource source = new InvoxSecurityProperties.TokenSource();
+            source.setIssuer(ISSUER);
+            source.setHeaderName("X-JWT-Assertion");
+            source.setJwksUri("http://127.0.0.1:" + server.getAddress().getPort() + "/oauth2/jwks");
+            source.setJwksCacheSeconds(1);
+
+            RsaJwtVerifier verifier = new RsaJwtVerifier("apim-assertion", source, 30);
+
+            String validToken = TestKeyPairSupport.signRs256(
+                    knownKey, "kid-known", ISSUER, "user-known", null,
+                    null, null, Instant.now().plusSeconds(300), null, Map.of()
+            );
+            String unknownAfterTtl = TestKeyPairSupport.signRs256(
+                    unknownKey, "kid-unknown-post-ttl", ISSUER, "user-unknown", null,
+                    null, null, Instant.now().plusSeconds(300), null, Map.of()
+            );
+
+            assertThat(verifier.verify(validToken).getSubject()).isEqualTo("user-known");
+            assertThat(requestCount.get()).isEqualTo(1);
+
+            Thread.sleep(1150L);
+
+            assertThatThrownBy(() -> verifier.verify(unknownAfterTtl))
+                    .isInstanceOf(JwtVerificationException.class);
+            assertThat(requestCount.get()).isEqualTo(2);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void jwksEndpointIgnoresEncryptionAndNonRs256Keys() throws Exception {
         KeyPair validKey = TestKeyPairSupport.generateRsaKeyPair();
         KeyPair encKey = TestKeyPairSupport.generateRsaKeyPair();
@@ -572,13 +653,68 @@ class RsaJwtVerifierTest {
     }
 
     @Test
+    void expectedAudienceMatchesSingleAndMultiAudienceClaim() {
+        KeyPair keyPair = TestKeyPairSupport.generateRsaKeyPair();
+        InvoxSecurityProperties.TokenSource source = pemSource(ISSUER, TestKeyPairSupport.toPublicKeyPem(keyPair.getPublic()));
+        source.setExpectedAudience("invox-api");
+        RsaJwtVerifier verifier = new RsaJwtVerifier("apim-assertion", source, 30);
+
+        String singleAud = TestKeyPairSupport.signRs256WithAudience(
+                keyPair, null, ISSUER, "user-single", List.of("invox-api"), Instant.now().plusSeconds(300)
+        );
+        String multiAud = TestKeyPairSupport.signRs256WithAudience(
+                keyPair, null, ISSUER, "user-multi", List.of("other-client", "invox-api"), Instant.now().plusSeconds(300)
+        );
+
+        assertThat(verifier.verify(singleAud).getSubject()).isEqualTo("user-single");
+        assertThat(verifier.verify(multiAud).getSubject()).isEqualTo("user-multi");
+    }
+
+    @Test
+    void expectedAudienceMismatchOrMissingThrowsJwtVerificationException() {
+        KeyPair keyPair = TestKeyPairSupport.generateRsaKeyPair();
+        InvoxSecurityProperties.TokenSource source = pemSource(ISSUER, TestKeyPairSupport.toPublicKeyPem(keyPair.getPublic()));
+        source.setExpectedAudience("invox-api");
+        RsaJwtVerifier verifier = new RsaJwtVerifier("apim-assertion", source, 30);
+
+        String wrongAud = TestKeyPairSupport.signRs256WithAudience(
+                keyPair, null, ISSUER, "user-wrong", List.of("other-api"), Instant.now().plusSeconds(300)
+        );
+        String missingAud = TestKeyPairSupport.signRs256WithAudience(
+                keyPair, null, ISSUER, "user-missing", null, Instant.now().plusSeconds(300)
+        );
+
+        assertThatThrownBy(() -> verifier.verify(wrongAud))
+                .isInstanceOf(JwtVerificationException.class)
+                .hasMessage("Token audience is invalid");
+        assertThatThrownBy(() -> verifier.verify(missingAud))
+                .isInstanceOf(JwtVerificationException.class)
+                .hasMessage("Token audience is invalid");
+    }
+
+    @Test
+    void blankExpectedAudienceSkipsAudienceCheck() {
+        KeyPair keyPair = TestKeyPairSupport.generateRsaKeyPair();
+        InvoxSecurityProperties.TokenSource source = pemSource(ISSUER, TestKeyPairSupport.toPublicKeyPem(keyPair.getPublic()));
+        source.setExpectedAudience("   ");
+        RsaJwtVerifier verifier = new RsaJwtVerifier("apim-assertion", source, 30);
+
+        String noAud = TestKeyPairSupport.signRs256WithAudience(
+                keyPair, null, ISSUER, "user-no-aud", null, Instant.now().plusSeconds(300)
+        );
+        assertThat(verifier.verify(noAud).getSubject()).isEqualTo("user-no-aud");
+    }
+
+    @Test
     void propertiesProvideExpectedSecureDefaults() {
         InvoxSecurityProperties props = new InvoxSecurityProperties();
 
         assertThat(props.getApimAssertion().getHeaderName()).isEqualTo("X-JWT-Assertion");
+        assertThat(props.getApimAssertion().getExpectedAudience()).isNull();
         assertThat(props.getApimAssertion().getJwksCacheSeconds()).isEqualTo(300L);
         assertThat(props.getWorkspaceToken().getIssuer()).isEqualTo("invox-tenant-service");
         assertThat(props.getWorkspaceToken().getHeaderName()).isEqualTo("X-Workspace-Token");
+        assertThat(props.getWorkspaceToken().getExpectedAudience()).isNull();
         assertThat(props.getWorkspaceToken().getJwksCacheSeconds()).isEqualTo(300L);
         assertThat(props.getClockSkewSeconds()).isEqualTo(30L);
         assertThat(props.getPermitAllPaths()).containsExactly("/actuator/health/**", "/actuator/info");
