@@ -1,0 +1,44 @@
+server:
+  port: 8086
+
+spring:
+  application:
+    name: notification-pdf-service
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/invox_db
+    username: postgres
+    password: ${DB_PASSWORD:1221}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: https://api.asgardeo.io/t/pixelaura/oauth2/jwks
+
+invox:
+  invoice-service-url: ${INVOICE_SERVICE_URL:http://localhost:8084}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.invox.notification: DEBUG
+    org.springframework.security: INFO
