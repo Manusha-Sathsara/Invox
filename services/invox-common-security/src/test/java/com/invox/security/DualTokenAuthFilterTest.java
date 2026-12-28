@@ -280,6 +280,32 @@ class DualTokenAuthFilterTest {
     }
 
     @Test
+    void nilTenantUuidReturns401AndDoesNotInvokeChain() throws Exception {
+        String apimJwt = signApim("user-a", "alice@invox.test", Instant.now().plusSeconds(300));
+        String nilTenantWorkspace = signWorkspace(
+                "user-a",
+                "alice@invox.test",
+                "00000000-0000-0000-0000-000000000000",
+                "OWNER",
+                Instant.now().plusSeconds(300),
+                Map.of()
+        );
+
+        MockHttpServletRequest request = request("GET", "/api/v1/invoices");
+        request.addHeader(APIM_HEADER, apimJwt);
+        request.addHeader(WORKSPACE_HEADER, nilTenantWorkspace);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AtomicBoolean invoked = new AtomicBoolean(false);
+        filter.doFilter(request, response, (req, res) -> invoked.set(true));
+
+        assertThat(invoked.get()).isFalse();
+        assertProblemJson(response, 401, "/api/v1/invoices");
+        assertThat(response.getContentAsString()).doesNotContain(nilTenantWorkspace);
+        assertContextsAreCleared();
+    }
+
+    @Test
     void clearsTenantAndSecurityContextsWhenChainThrows() {
         UUID tenantId = UUID.randomUUID();
         String apimJwt = signApim("user-a", "alice@invox.test", Instant.now().plusSeconds(300));
