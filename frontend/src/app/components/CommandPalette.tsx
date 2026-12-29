@@ -1,6 +1,5 @@
 import { Command } from 'cmdk'
 import { useNavigate } from 'react-router'
-import { AnimatePresence, motion } from 'motion/react'
 import {
   LayoutDashboard,
   FileText,
@@ -14,7 +13,6 @@ import {
   Search,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
-import { DURATION, EASE_OUT_EXPO } from '../lib/motion'
 
 export function CommandPalette() {
   const {
@@ -35,29 +33,20 @@ export function CommandPalette() {
     navigate(path)
   }
 
-  if (!currentWorkspace) return null
+  if (!currentWorkspace || !commandPaletteOpen) return null
   const base = `/${currentWorkspace.slug}`
 
+  // Instant open/close — keyboard-triggered 100+/day tool (emil-design-eng Step 1)
   return (
-    <AnimatePresence>
-      {commandPaletteOpen && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: DURATION.fast }}
-            className="absolute inset-0 bg-black/50"
-            onClick={close}
-          />
-          <motion.div
-            initial={{ opacity: 0, y: -8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: DURATION.menu, ease: EASE_OUT_EXPO }}
-            className="relative z-10 w-full max-w-xl rounded-[14px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-lg)] overflow-hidden"
-          >
-            <Command className="w-full">
+    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4">
+      <div className="absolute inset-0 bg-black/50" onClick={close} aria-hidden="true" />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        className="relative z-10 w-full max-w-xl rounded-[14px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-lg)] overflow-hidden"
+      >
+        <Command className="w-full">
               <div className="flex items-center gap-2.5 px-4 h-12 border-b border-[var(--hairline)]">
                 <Search size={16} strokeWidth={1.5} className="text-[var(--text-muted)]" />
                 <Command.Input
@@ -158,10 +147,8 @@ export function CommandPalette() {
                   </Command.Item>
                 </Command.Group>
               </Command.List>
-            </Command>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+        </Command>
+      </div>
+    </div>
   )
 }

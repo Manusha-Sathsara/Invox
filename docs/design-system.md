@@ -28,11 +28,22 @@ Warm-industrial financial design system uniting **Ivory Light**, **Obsidian Dark
 - **Sidebar:** Collapsible `240px` expanded / `80px` collapsed icon rail (`36px` row height, `4px` gap, `24px` section separation, hover tooltips when collapsed).
 - **Icons:** `lucide-react`, `14`–`18px`, `1.5` stroke, inheriting text role color.
 
-## Motion System (`frontend/src/app/lib/motion.ts`)
-- Single easing curve: `cubic-bezier(0.22, 1, 0.36, 1)` (`EASE_OUT_EXPO`).
-- Shared durations: `150ms` hover/press, `200ms` menus/modals, `260ms` panels/drawers/route transitions, `380ms` hero/content entrance.
-- `layoutId` spring indicators on sidebar navigation, dashboard range tabs (`30D`/`6M`/`12M`), invoice status filters, settings tabs, and landing preview switcher.
-- GPU-only properties (`transform`, `opacity`, color/border transitions). Wrapped in `<MotionConfig reducedMotion="user">`.
+## Motion System (`frontend/src/styles/theme.css`, `lib/motion.ts`, `lib/gsap.ts`)
+- **CSS easing tokens (`emil-design-eng`):**
+  - `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)` (entrances, fades, controls)
+  - `--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1)` (on-screen morphs)
+  - `--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1)` (side drawers and mobile sheets)
+- **Frequency gate:**
+  - **No animation:** `⌘K` Command Palette (`CommandPalette.tsx`) opens/closes instantaneously.
+  - **GPU-only updates:** Progress/aging bars animate `transform: scaleX()` (`origin-left`), never `width`; buttons use CSS `:active` `scale(0.97)` (`invox-press`); sidebar collapse snaps cleanly without `width,padding` layout jitter.
+  - **Asymmetric enter/exit:** Modals (`240ms` / `140ms`), drawers (`280ms` / `200ms`), dropdowns (`180ms` / `140ms` with trigger-anchored `transform-origin`).
+  - **Data restraint:** Pointer tilt (`.invox-tilt-card`) and scroll choreography run **exclusively** on the public landing page (`/`), never inside authenticated workspace charts.
+- **Scroll choreography (`gsap` + `@gsap/react`):** Registered once in `frontend/src/app/lib/gsap.ts`. Every `ScrollTrigger` runs inside `useGSAP(..., { scope })` and `gsap.matchMedia()` so pinning/scrubbing disables automatically on mobile (`<1024px`) and `prefers-reduced-motion: reduce`.
+  - Band 1 (`#top`): Hero entrance once on load + scroll-linked tenant plate separation (`HeroLedger3D.tsx`).
+  - Band 2 (`#preview`): CSS 3D perspective flatten (`rotateX: 10deg -> 0deg`) + pointer-fine specular Receivables card.
+  - Band 3 (`#architecture`): Pinned obsidian `01 / 02 / 03` request-lifecycle walkthrough (dual-token auth → 6 PostgreSQL schemas → `SKIP LOCKED` PDF queue).
+- **3D fallback contract (`HeroLedger3D.tsx`):** Built with raw `three` (React `18.3.1` safe — avoids `@json-render/react-three-fiber`'s React 19 + Zod 4 peer requirement). Dynamically imported only on desktop (`>=1024px`), WebGL2-capable, no-reduced-motion browsers; pauses offscreen/hidden tab, disposes all GPU resources, handles `webglcontextlost` and render errors, and shows `/hero-visual.jpg` immediately as fallback.
+- Wrapped in `<MotionConfig reducedMotion="user">` plus CSS `@media (prefers-reduced-motion: reduce)` and `@media (hover: hover) and (pointer: fine)` gates.
 
 ## Copy & Restraint Rules
 - Zero greeting headlines, zero exclamation marks, zero hype adjectives, zero fabricated customer counts.

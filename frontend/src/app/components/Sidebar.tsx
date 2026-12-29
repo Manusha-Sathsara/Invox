@@ -20,7 +20,7 @@ import {
 import { useApp } from '../context/AppContext'
 import { InvoxLogo } from './InvoxLogo'
 import { Kbd } from './UiPrimitives'
-import { DURATION, EASE_OUT_EXPO, SPRING_INDICATOR } from '../lib/motion'
+import { DURATION, EASE_DRAWER, EASE_OUT_EXPO, SPRING_INDICATOR } from '../lib/motion'
 
 export type NavSection = 'dashboard' | 'invoices' | 'customers' | 'products' | 'settings'
 
@@ -71,7 +71,7 @@ export function Sidebar({
       <aside
         className={`flex flex-col h-full bg-[var(--bg-surface)] border-r border-[var(--hairline)] ${
           isRail ? 'w-[80px] px-3' : 'w-[240px] px-4'
-        } py-4 transition-[width,padding] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]`}
+        } py-4`}
       >
         {/* Brand + Collapse toggle (4px/8px grid per Ref 4) */}
         <div
@@ -133,11 +133,20 @@ export function Sidebar({
           <AnimatePresence>
             {wsOpen && (
               <motion.div
-                initial={{ opacity: 0, y: 4, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 2, scale: 0.98 }}
-                transition={{ duration: DURATION.fast, ease: EASE_OUT_EXPO }}
-                className={`absolute top-12 z-40 rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-md)] p-1.5 ${
+                initial={{ opacity: 0, y: 4, scale: 0.96 }}
+                animate={{
+                  opacity: 1,
+                  y: 0,
+                  scale: 1,
+                  transition: { duration: DURATION.menu, ease: EASE_OUT_EXPO },
+                }}
+                exit={{
+                  opacity: 0,
+                  y: 2,
+                  scale: 0.96,
+                  transition: { duration: DURATION.exit, ease: EASE_OUT_EXPO },
+                }}
+                className={`origin-top-left absolute top-12 z-40 rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-md)] p-1.5 ${
                   isRail ? 'left-0 w-56' : 'left-0 right-0'
                 }`}
               >
@@ -346,10 +355,9 @@ export function Sidebar({
               onClick={onMobileClose}
             />
             <motion.div
-              initial={{ x: -250 }}
-              animate={{ x: 0 }}
-              exit={{ x: -250 }}
-              transition={{ duration: DURATION.panel, ease: EASE_OUT_EXPO }}
+              initial={{ x: '-100%' }}
+              animate={{ x: 0, transition: { duration: DURATION.panel, ease: EASE_DRAWER } }}
+              exit={{ x: '-100%', transition: { duration: DURATION.panelExit, ease: EASE_DRAWER } }}
               className="relative z-10 h-full"
             >
               {sidebarContent(true)}

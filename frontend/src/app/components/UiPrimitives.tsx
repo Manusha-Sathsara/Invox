@@ -7,7 +7,7 @@ import type {
 } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { X, ChevronLeft, ChevronRight } from 'lucide-react'
-import { DURATION, EASE_OUT_EXPO, TAP_SCALE, useAnimatedNumber } from '../lib/motion'
+import { DURATION, EASE_DRAWER, EASE_OUT_EXPO, useAnimatedNumber } from '../lib/motion'
 
 // ─── Buttons ─────────────────────────────────────────────────────────────────
 
@@ -44,15 +44,13 @@ export function Button({
   }
 
   return (
-    <motion.button
-      whileTap={disabled ? undefined : TAP_SCALE}
-      transition={{ duration: DURATION.fast, ease: EASE_OUT_EXPO }}
+    <button
       disabled={disabled}
-      className={`inline-flex items-center justify-center font-medium whitespace-nowrap transition-[background-color,color,border-color,opacity] duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${sizes[size]} ${variants[variant]} ${className}`}
-      {...(props as any)}
+      className={`invox-press inline-flex items-center justify-center font-medium whitespace-nowrap transition-[background-color,color,border-color,opacity,transform] duration-[150ms] ease-[var(--ease-out)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${sizes[size]} ${variants[variant]} ${className}`}
+      {...props}
     >
       {children}
-    </motion.button>
+    </button>
   )
 }
 
@@ -272,10 +270,19 @@ export function Modal({
             onClick={onClose}
           />
           <motion.div
-            initial={{ opacity: 0, y: 10, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, scale: 0.98 }}
-            transition={{ duration: DURATION.menu, ease: EASE_OUT_EXPO }}
+            initial={{ opacity: 0, y: 10, scale: 0.97 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              scale: 1,
+              transition: { duration: 0.24, ease: EASE_OUT_EXPO },
+            }}
+            exit={{
+              opacity: 0,
+              y: 6,
+              scale: 0.97,
+              transition: { duration: DURATION.exit, ease: EASE_OUT_EXPO },
+            }}
             role="dialog"
             aria-modal="true"
             aria-label={title}
@@ -335,10 +342,9 @@ export function Drawer({
             onClick={onClose}
           />
           <motion.aside
-            initial={{ x: 420, opacity: 0.8 }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={{ x: 420, opacity: 0.8 }}
-            transition={{ duration: DURATION.panel, ease: EASE_OUT_EXPO }}
+            initial={{ x: '100%' }}
+            animate={{ x: 0, transition: { duration: DURATION.panel, ease: EASE_DRAWER } }}
+            exit={{ x: '100%', transition: { duration: DURATION.panelExit, ease: EASE_DRAWER } }}
             role="dialog"
             aria-modal="true"
             aria-label={title}

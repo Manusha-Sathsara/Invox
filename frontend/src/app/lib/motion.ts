@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react'
 import type { Transition, Variants } from 'motion/react'
 
-// Single shared physics curve & durations across the entire interface (unslop §9)
-export const EASE_OUT_EXPO: [number, number, number, number] = [0.22, 1, 0.36, 1]
+// Unified motion tokens (emil-design-eng: strong ease-out, ease-in-out, drawer)
+export const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
+export const EASE_IN_OUT: [number, number, number, number] = [0.77, 0, 0.175, 1]
+export const EASE_DRAWER: [number, number, number, number] = [0.32, 0.72, 0, 1]
 
 export const DURATION = {
   fast: 0.15,
-  menu: 0.2,
-  panel: 0.26,
-  enter: 0.38,
+  menu: 0.18,
+  exit: 0.14,
+  panel: 0.28,
+  panelExit: 0.2,
+  enter: 0.34,
 } as const
 
 export const SPRING_INDICATOR: Transition = {
@@ -41,13 +45,13 @@ export const staggerList: Variants = {
   hidden: { opacity: 0 },
   visible: {
     opacity: 1,
-    transition: { staggerChildren: 0.045, delayChildren: 0.04 },
+    transition: { staggerChildren: 0.045, delayChildren: 0.03 },
   },
 }
 
-export const TAP_SCALE = { scale: 0.975 }
+export const TAP_SCALE = { scale: 0.97 }
 
-export function useAnimatedNumber(target: number, durationMs = 420): number {
+export function useAnimatedNumber(target: number, durationMs = 380): number {
   const [display, setDisplay] = useState(target)
 
   useEffect(() => {

@@ -40,6 +40,11 @@
   --shadow-md: 0 8px 24px rgba(20, 20, 19, 0.06);
   --shadow-lg: 0 18px 48px rgba(20, 20, 19, 0.1);
 
+  /* Shared motion tokens (emil-design-eng) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
   /* Compatibility aliases */
   --background: var(--bg-canvas);
   --foreground: var(--text-primary);
@@ -118,8 +123,7 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: var(--font-sans);
-    transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: background-color 200ms var(--ease-out), color 200ms var(--ease-out);
   }
 
   button,
@@ -176,6 +180,73 @@
   background: #ffffff;
   color: #141413;
   border: 1px solid rgba(18, 18, 16, 0.1);
+}
+
+/* Landing-only specular radial sheen driven by CSS vars directly on the card */
+.invox-tilt-card {
+  position: relative;
+  transform-style: preserve-3d;
+  overflow: hidden;
+}
+
+.invox-tilt-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms var(--ease-out);
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 176, 107, 0.18),
+    transparent 65%
+  );
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .invox-tilt-card:hover::after {
+    opacity: 1;
+  }
+}
+
+/* Respect reduced-motion globally without stripping comprehension cues */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+  .invox-tilt-card::after {
+    display: none;
+  }
+  .invox-press:active {
+    transform: none !important;
+  }
+}
+
+.invox-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Hero visual masks: mobile crops around sculpture without left-edge fade; desktop feathers seamlessly into #FAF8F4 */
+.hero-fallback-img {
+  transform: scale(1.2);
+  transform-origin: 96% 52%;
+  object-position: 86% 52%;
+}
+
+@media (min-width: 1024px) {
+  .hero-fallback-img {
+    transform: none;
+    object-position: 72% 50%;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.45) 16%, #000 38%, #000 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.45) 16%, #000 38%, #000 100%);
+  }
+
+  .hero-3d-mask {
+    -webkit-mask-image: radial-gradient(ellipse 90% 90% at 50% 50%, #000 68%, transparent 100%);
+    mask-image: radial-gradient(ellipse 90% 90% at 50% 50%, #000 68%, transparent 100%);
+  }
 }
 
 @media print {

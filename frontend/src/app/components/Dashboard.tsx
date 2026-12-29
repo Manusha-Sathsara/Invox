@@ -317,8 +317,10 @@ export function Dashboard() {
             </div>
             <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
               <div
-                className="h-full rounded-full bg-[#FF7300] transition-[width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                style={{ width: `${Math.min(100, Math.max(0, summary?.paidRate ?? 0))}%` }}
+                className="h-full w-full origin-left rounded-full bg-[#FF7300] transition-transform duration-[420ms] ease-[var(--ease-out)]"
+                style={{
+                  transform: `scaleX(${Math.min(1, Math.max(0, (summary?.paidRate ?? 0) / 100))})`,
+                }}
               />
             </div>
             <div className="flex items-center gap-2 pt-2">
@@ -347,9 +349,7 @@ export function Dashboard() {
         <div className="lg:col-span-5 rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
           <h3 className="text-[15px] font-medium text-[var(--text-primary)]">Aging breakdown</h3>
           <div className="space-y-3.5">
-            {agingRows.map((row) => {
-              const pct = Math.round((Number(row.value || 0) / agingMax) * 100)
-              return (
+            {agingRows.map((row) => (
                 <div key={row.label} className="space-y-1.5">
                   <div className="flex items-center justify-between text-[13px]">
                     <span className="text-[var(--text-secondary)]">{row.label}</span>
@@ -359,13 +359,14 @@ export function Dashboard() {
                   </div>
                   <div className="h-1.5 rounded-full bg-[var(--bg-raised)] overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                      style={{ width: `${row.value > 0 ? Math.max(4, pct) : 0}%` }}
+                      className="h-full w-full origin-left rounded-full bg-[var(--accent)] transition-transform duration-[420ms] ease-[var(--ease-out)]"
+                      style={{
+                        transform: `scaleX(${row.value > 0 ? Math.max(0.04, Math.min(1, Number(row.value) / agingMax)) : 0})`,
+                      }}
                     />
                   </div>
                 </div>
-              )
-            })}
+            ))}
           </div>
         </div>
 
