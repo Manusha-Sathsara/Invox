@@ -108,12 +108,12 @@ export function InvoiceList() {
 
   const handleDownloadPdf = async (inv: Invoice) => {
     setBusyId(inv.id)
-    const toastId = toast.loading('Queueing PDF render…')
+    const toastId = toast.loading('Preparing your PDF…')
     try {
       await generateAndDownloadInvoicePdf(
         inv.id,
         `${inv.invoiceNumber || inv.id}.pdf`,
-        (jobStatus) => toast.loading(`PDF status: ${formatStatusLabel(jobStatus)}`, { id: toastId })
+        (jobStatus) => toast.loading(`Export status: ${formatStatusLabel(jobStatus)}`, { id: toastId })
       )
       toast.success('PDF downloaded', { id: toastId })
     } catch (err: any) {
@@ -455,8 +455,8 @@ export function InvoiceList() {
               onChange={(e) => setPayRef(e.target.value)}
             />
           </Field>
-          <p className="text-[11px] font-mono-tabular text-[var(--text-muted)]">
-            Idempotency-Key: {payKey}
+          <p className="text-[12px] text-[var(--text-muted)]">
+            Protected against duplicate payment entries.
           </p>
         </form>
       </Modal>

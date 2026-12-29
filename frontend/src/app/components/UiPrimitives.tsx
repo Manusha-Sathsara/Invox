@@ -8,6 +8,7 @@ import type {
 import { AnimatePresence, motion } from 'motion/react'
 import { X, ChevronLeft, ChevronRight } from 'lucide-react'
 import { DURATION, EASE_DRAWER, EASE_OUT_EXPO, useAnimatedNumber } from '../lib/motion'
+import { SpotlightCard } from './motion/SpotlightCard'
 
 // ─── Buttons ─────────────────────────────────────────────────────────────────
 
@@ -189,13 +190,13 @@ export function KpiCard({
         : 'text-[var(--text-muted)]'
 
   return (
-    <div className="rounded-[12px] border border-[var(--hairline)] bg-[var(--bg-surface)] p-5 flex flex-col justify-between gap-3">
+    <SpotlightCard className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)]/94 backdrop-blur-sm p-5 flex flex-col justify-between gap-3 transition-[border-color] duration-200 hover:border-[var(--hairline-strong)]">
       <span className="text-[13px] text-[var(--text-secondary)]">{label}</span>
-      <span className="text-[28px] leading-none font-medium tracking-[-0.02em] tabular-nums text-[var(--text-primary)]">
+      <span className="text-[28px] leading-none font-medium tracking-[-0.025em] tabular-nums text-[var(--text-primary)]">
         {format(animated)}
       </span>
       {delta && <span className={`text-[12px] tabular-nums ${deltaColor}`}>{delta}</span>}
-    </div>
+    </SpotlightCard>
   )
 }
 
@@ -213,16 +214,16 @@ export function EmptyState({
   icon?: ReactNode
 }) {
   return (
-    <div className="rounded-[14px] border border-dashed border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-6 py-12 text-center flex flex-col items-center">
+    <SpotlightCard className="rounded-[16px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/92 backdrop-blur-sm px-6 py-12 text-center flex flex-col items-center">
       {icon && (
-        <div className="w-10 h-10 rounded-[10px] border border-[var(--hairline)] bg-[var(--bg-raised)] flex items-center justify-center text-[var(--text-muted)] mb-4">
+        <div className="w-11 h-11 rounded-[12px] border border-[var(--accent)]/25 bg-[var(--accent-soft)] flex items-center justify-center text-[var(--accent)] mb-4">
           {icon}
         </div>
       )}
       <h3 className="text-[15px] font-medium text-[var(--text-primary)]">{title}</h3>
-      <p className="text-[13px] text-[var(--text-secondary)] mt-1 max-w-sm">{description}</p>
+      <p className="text-[13px] text-[var(--text-secondary)] mt-1.5 max-w-sm leading-[1.55]">{description}</p>
       {action && <div className="mt-5">{action}</div>}
-    </div>
+    </SpotlightCard>
   )
 }
 

@@ -90,7 +90,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const saved = localStorage.getItem(THEME_KEY)
     if (saved === 'dark') return true
     if (saved === 'light') return false
-    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+    return true
   })
 
   const [isAuthenticated, setIsAuthenticated] = useState(() => localStorage.getItem(AUTH_FLAG_KEY) === 'true')

@@ -8,14 +8,23 @@ import { tenantApi } from '../services/invoxApi'
 import { Sidebar, type NavSection } from '../components/Sidebar'
 import { TopBar } from '../components/TopBar'
 import { CommandPalette } from '../components/CommandPalette'
-import { Button, EmptyState } from '../components/UiPrimitives'
+import { InvoxLogo } from '../components/InvoxLogo'
+import { NotFoundPage } from '../components/NotFoundPage'
+import { Button } from '../components/UiPrimitives'
+import { AmbientBackdrop } from '../components/motion/AmbientBackdrop'
+import { SpotlightCard } from '../components/motion/SpotlightCard'
 import { DURATION, EASE_OUT_EXPO } from '../lib/motion'
 
 function resolveSection(pathname: string): NavSection | 'invoice-editor' {
   const parts = pathname.split('/').filter(Boolean)
   const segment = parts[1] || 'dashboard'
   if (segment === 'invoices' && parts.length > 2) return 'invoice-editor'
-  if (segment === 'invoices' || segment === 'customers' || segment === 'products' || segment === 'settings') {
+  if (
+    segment === 'invoices' ||
+    segment === 'customers' ||
+    segment === 'products' ||
+    segment === 'settings'
+  ) {
     return segment
   }
   return 'dashboard'
@@ -23,6 +32,7 @@ function resolveSection(pathname: string): NavSection | 'invoice-editor' {
 
 export function AppLayout() {
   const {
+    isDark,
     isAuthenticated,
     currentUser,
     workspaces,
@@ -41,12 +51,18 @@ export function AppLayout() {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [inviteBusyId, setInviteBusyId] = useState<string | null>(null)
+  const [mainEl, setMainEl] = useState<HTMLElement | null>(null)
+
+  const pathParts = location.pathname.split('/').filter(Boolean)
+  const knownSections = new Set(['dashboard', 'invoices', 'customers', 'products', 'settings'])
+  const isUnknownUnauthRoute =
+    !isAuthenticated && (pathParts.length <= 1 || !knownSections.has(pathParts[1]))
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      navigate('/', { replace: true })
+    if (!isAuthenticated && !isUnknownUnauthRoute) {
+      navigate('/login', { replace: true })
     }
-  }, [isAuthenticated, navigate])
+  }, [isAuthenticated, isUnknownUnauthRoute, navigate])
 
   useEffect(() => {
     if (!isAuthenticated || workspaces.length === 0 || !tenantSlug) return
@@ -63,6 +79,11 @@ export function AppLayout() {
   useEffect(() => {
     setMobileOpen(false)
   }, [location.pathname])
+
+  // Unauthenticated visits to unknown paths (e.g. /non-existent-route) render 404 directly
+  if (isUnknownUnauthRoute) {
+    return <NotFoundPage />
+  }
 
   if (!isAuthenticated) return null
 
@@ -93,23 +114,46 @@ export function AppLayout() {
     }
   }
 
+  // Polished waking-up screen (never bare text)
   if (workspacesLoading && workspaces.length === 0) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-muted)] text-[13px]">
-        Loading workspace
+      <div className="relative min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] px-4 overflow-hidden">
+        <AmbientBackdrop polarity={isDark ? 'dark' : 'light'} intensity="expressive" />
+        <div className="relative z-10 w-full max-w-sm invox-card-rim rounded-[18px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/92 backdrop-blur-xl p-8 text-center space-y-5">
+          <div className="flex justify-center">
+            <InvoxLogo />
+          </div>
+          <div className="space-y-1">
+            <p className="text-[15px] font-medium text-[var(--text-primary)]">
+              Loading your workspace
+            </p>
+            <p className="text-[13px] text-[var(--text-muted)]">
+              Preparing your business records and preferences
+            </p>
+          </div>
+          <div className="h-1 w-full rounded-full bg-[var(--bg-raised)] overflow-hidden">
+            <div className="invox-shimmer-bar h-full w-2/5 rounded-full bg-[var(--accent)]" />
+          </div>
+        </div>
       </div>
     )
   }
 
+  // Polished cold-start / onboarding gate
   if (!currentWorkspace && workspaces.length === 0) {
     return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col items-center justify-center p-6">
-        <div className="w-full max-w-md space-y-4">
+      <div className="relative min-h-screen bg-[var(--bg-canvas)] flex flex-col items-center justify-center p-6 overflow-hidden">
+        <AmbientBackdrop polarity={isDark ? 'dark' : 'light'} intensity="expressive" />
+        <div className="relative z-10 w-full max-w-md space-y-4">
+          <div className="flex justify-center mb-2">
+            <InvoxLogo />
+          </div>
+
           {pendingInvites.length > 0 && (
-            <div className="rounded-[14px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <SpotlightCard className="rounded-[16px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/95 p-5 space-y-3">
               <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--text-primary)]">
                 <Mail size={15} strokeWidth={1.5} className="text-[var(--accent)]" />
-                Pending invitations
+                Pending team invitations
               </div>
               {pendingInvites.map((inv) => (
                 <div
@@ -120,7 +164,9 @@ export function AppLayout() {
                     <p className="text-[13px] font-medium text-[var(--text-primary)] truncate">
                       {inv.tenantName || inv.tenantSlug || 'Workspace'}
                     </p>
-                    <p className="text-[12px] font-mono-tabular text-[var(--text-muted)]">{inv.role}</p>
+                    <p className="text-[12px] font-mono-tabular text-[var(--text-muted)]">
+                      {inv.role}
+                    </p>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Button
@@ -142,37 +188,46 @@ export function AppLayout() {
                   </div>
                 </div>
               ))}
-            </div>
+            </SpotlightCard>
           )}
 
-          <EmptyState
-            icon={<Building2 size={18} strokeWidth={1.5} />}
-            title={gatewayOffline ? 'Gateway unreachable' : 'No workspace yet'}
-            description={
-              gatewayOffline
-                ? 'Start PostgreSQL, the 6 microservices, and WSO2 APIM, then retry.'
-                : `Signed in as ${currentUser?.email || 'your account'}. Create a workspace to start invoicing.`
-            }
-            action={
-              <div className="flex flex-col gap-2 w-full sm:w-auto sm:flex-row">
-                {gatewayOffline ? (
-                  <Button variant="accent" onClick={() => refreshWorkspaces()}>
-                    <RefreshCw size={14} strokeWidth={1.5} />
-                    Retry connection
-                  </Button>
-                ) : (
-                  <Button variant="accent" onClick={() => navigate('/register')}>
-                    <Plus size={14} strokeWidth={1.75} />
-                    Create workspace
-                  </Button>
-                )}
-                <Button variant="ghost" onClick={signOut}>
-                  <LogOut size={14} strokeWidth={1.5} />
-                  Sign out
-                </Button>
+          <SpotlightCard className="rounded-[18px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/95 p-7 text-center space-y-4">
+            <div className="w-11 h-11 rounded-[12px] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center mx-auto">
+              <Building2 size={19} strokeWidth={1.5} />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-[18px] font-medium text-[var(--text-primary)]">
+                {gatewayOffline ? 'Waking up your workspace' : 'Create your first workspace'}
+              </h1>
+              <p className="text-[13px] text-[var(--text-secondary)] leading-[1.55]">
+                {gatewayOffline
+                  ? 'The workspace service is starting up or temporarily unreachable. Give it a moment and retry.'
+                  : `Signed in as ${currentUser?.email || 'your account'}. Set up your business profile to begin invoicing.`}
+              </p>
+            </div>
+            {gatewayOffline && (
+              <div className="h-1 w-full rounded-full bg-[var(--bg-raised)] overflow-hidden">
+                <div className="invox-shimmer-bar h-full w-2/5 rounded-full bg-[var(--accent)]" />
               </div>
-            }
-          />
+            )}
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+              {gatewayOffline ? (
+                <Button variant="accent" className="w-full sm:w-auto rounded-full" onClick={() => refreshWorkspaces()}>
+                  <RefreshCw size={14} strokeWidth={1.5} />
+                  Retry now
+                </Button>
+              ) : (
+                <Button variant="accent" className="w-full sm:w-auto rounded-full" onClick={() => navigate('/register')}>
+                  <Plus size={14} strokeWidth={1.75} />
+                  Create workspace
+                </Button>
+              )}
+              <Button variant="ghost" className="w-full sm:w-auto rounded-full" onClick={signOut}>
+                <LogOut size={14} strokeWidth={1.5} />
+                Sign out
+              </Button>
+            </div>
+          </SpotlightCard>
         </div>
       </div>
     )
@@ -191,14 +246,22 @@ export function AppLayout() {
         onMobileClose={() => setMobileOpen(false)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
+      <div className="relative flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
+        {/* Site-wide living ambient backdrop behind all authenticated workspace views */}
+        <AmbientBackdrop
+          polarity={isDark ? 'dark' : 'light'}
+          intensity="subtle"
+          scrollContainer={mainEl}
+        />
+
         <TopBar section={section} onMobileMenuOpen={() => setMobileOpen(true)} />
 
         {pendingInvites.length > 0 && (
-          <div className="border-b border-[var(--hairline)] bg-[var(--accent-soft)] px-4 lg:px-8 py-2 flex items-center justify-between gap-3 text-[12px]">
+          <div className="relative z-10 border-b border-[var(--hairline)] bg-[var(--accent-soft)] backdrop-blur-md px-4 lg:px-8 py-2 flex items-center justify-between gap-3 text-[12px]">
             <span className="text-[var(--text-primary)]">
-              You have <strong className="font-mono-tabular">{pendingInvites.length}</strong> pending workspace{' '}
-              {pendingInvites.length === 1 ? 'invitation' : 'invitations'} ({pendingInvites[0].tenantName || pendingInvites[0].tenantSlug}).
+              You have <strong className="font-mono-tabular">{pendingInvites.length}</strong> pending team{' '}
+              {pendingInvites.length === 1 ? 'invitation' : 'invitations'} (
+              {pendingInvites[0].tenantName || pendingInvites[0].tenantSlug}).
             </span>
             <div className="flex items-center gap-2">
               <Button
@@ -221,15 +284,15 @@ export function AppLayout() {
           </div>
         )}
 
-        <main className="flex-1 overflow-y-auto px-4 lg:px-8 py-6">
+        <main ref={setMainEl} className="relative z-10 flex-1 overflow-y-auto px-4 lg:px-8 py-6">
           <div className="max-w-[1440px] mx-auto w-full">
             <AnimatePresence mode="wait">
               <motion.div
                 key={location.pathname}
-                initial={{ opacity: 0, y: 8 }}
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: DURATION.panel, ease: EASE_OUT_EXPO }}
+                transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
               >
                 <Outlet />
               </motion.div>

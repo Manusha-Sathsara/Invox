@@ -69,7 +69,7 @@ export function Sidebar({
     const isRail = !isMobileDrawer && collapsed
     return (
       <aside
-        className={`flex flex-col h-full bg-[var(--bg-surface)] border-r border-[var(--hairline)] ${
+        className={`relative z-20 flex flex-col h-full bg-[var(--bg-surface)]/95 backdrop-blur-md border-r border-[var(--hairline)] ${
           isRail ? 'w-[80px] px-3' : 'w-[240px] px-4'
         } py-4`}
       >

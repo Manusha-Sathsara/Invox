@@ -24,7 +24,7 @@ export function TopBar({
   const navigate = useNavigate()
 
   return (
-    <header className="h-14 flex-shrink-0 border-b border-[var(--hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur-md px-4 lg:px-8 flex items-center justify-between gap-4">
+    <header className="relative z-20 h-14 flex-shrink-0 border-b border-[var(--hairline)] bg-[var(--bg-canvas)]/82 backdrop-blur-md px-4 lg:px-8 flex items-center justify-between gap-4">
       <div className="flex items-center gap-3 min-w-0">
         <button
           onClick={onMobileMenuOpen}
@@ -45,8 +45,8 @@ export function TopBar({
 
       <div className="flex items-center gap-2.5">
         <StatusDot
-          tone={gatewayOffline ? 'red' : 'green'}
-          label={gatewayOffline ? 'Gateway offline' : 'Secured via APIM'}
+          tone={gatewayOffline ? 'amber' : 'green'}
+          label={gatewayOffline ? 'Reconnecting' : 'Connected'}
         />
         <button
           onClick={() => setCommandPaletteOpen(true)}

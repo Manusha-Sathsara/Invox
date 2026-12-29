@@ -204,7 +204,7 @@ export function InvoiceEditor() {
 
   const handlePdf = async () => {
     if (!existing) return
-    const toastId = toast.loading('Queueing PDF…')
+    const toastId = toast.loading('Preparing your PDF…')
     try {
       await generateAndDownloadInvoicePdf(
         existing.id,

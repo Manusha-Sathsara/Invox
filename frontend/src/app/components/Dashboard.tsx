@@ -102,43 +102,65 @@ export function Dashboard() {
         className="flex flex-col sm:flex-row sm:items-end justify-between gap-3"
       >
         <div>
-          <h2 className="text-[24px] leading-tight font-medium tracking-[-0.02em] text-[var(--text-primary)]">
+          <h2 className="text-[24px] leading-tight font-medium tracking-[-0.025em] text-[var(--text-primary)]">
             {currentWorkspace.name}
           </h2>
           <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
             {new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(new Date())}
           </p>
         </div>
-        {error && (
-          <p className="text-[12px] text-[var(--negative)]">{error}</p>
-        )}
+        <div className="flex items-center gap-3">
+          {error && <p className="text-[12px] text-[var(--negative)]">{error}</p>}
+          {can('invoices:write') && (
+            <Button
+              variant="accent"
+              size="md"
+              onClick={() => navigate(`${base}/invoices/new`)}
+              className="shadow-[0_8px_24px_rgba(255,107,0,0.22)]"
+            >
+              <Plus size={14} strokeWidth={1.75} />
+              New invoice
+            </Button>
+          )}
+        </div>
       </motion.div>
 
       {/* First-run checklist when workspace has no invoices yet */}
       {isEmpty && (
         <motion.div
           variants={fadeRise}
-          className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] p-5"
+          className="invox-card-rim rounded-[16px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/94 backdrop-blur-sm p-6"
         >
-          <p className="text-[14px] font-medium text-[var(--text-primary)] mb-3">
-            Start invoicing in three steps
-          </p>
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div>
+              <p className="text-[15px] font-medium text-[var(--text-primary)]">
+                Start invoicing in three steps
+              </p>
+              <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                Add a client and service once, then issue branded invoices in seconds
+              </p>
+            </div>
+            <span className="font-mono-tabular text-[11px] px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
+              Quick setup
+            </span>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
-              { label: 'Add customer', path: `${base}/customers`, icon: Users },
-              { label: 'Add product', path: `${base}/products`, icon: Package },
-              { label: 'Create invoice', path: `${base}/invoices/new`, icon: FileText },
+              { step: '01', label: 'Add customer', path: `${base}/customers`, icon: Users },
+              { step: '02', label: 'Add product', path: `${base}/products`, icon: Package },
+              { step: '03', label: 'Create invoice', path: `${base}/invoices/new`, icon: FileText },
             ].map((step) => {
               const Icon = step.icon
               return (
                 <button
                   key={step.path}
                   onClick={() => navigate(step.path)}
-                  className="flex items-center justify-between h-11 px-3.5 rounded-[10px] border border-[var(--hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-raised)] transition-colors cursor-pointer text-[13px] text-[var(--text-primary)]"
+                  className="invox-press flex items-center justify-between h-12 px-4 rounded-[10px] border border-[var(--hairline)] bg-[var(--bg-canvas)]/85 hover:bg-[var(--bg-raised)] hover:border-[var(--hairline-strong)] transition-colors cursor-pointer text-[13px] text-[var(--text-primary)]"
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <Icon size={15} strokeWidth={1.5} className="text-[var(--accent)]" />
-                    {step.label}
+                  <span className="inline-flex items-center gap-2.5">
+                    <span className="font-mono-tabular text-[11px] text-[var(--accent)]">{step.step}</span>
+                    <Icon size={15} strokeWidth={1.5} className="text-[var(--text-secondary)]" />
+                    <span className="font-medium">{step.label}</span>
                   </span>
                   <ArrowRight size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
                 </button>
@@ -188,9 +210,9 @@ export function Dashboard() {
         />
       </motion.div>
 
-      {/* Main Chart (8 cols — Ref 3) + Single Rich Obsidian/Amber Card Moment (4 cols — Ref 2) */}
+      {/* Main Chart (8 cols — Comp C) + Single Rich Obsidian/Amber Card Moment (4 cols) */}
       <motion.div variants={fadeRise} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-8 rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] p-5 sm:p-6">
+        <div className="lg:col-span-8 invox-card-rim rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)]/94 backdrop-blur-sm p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
               <h3 className="text-[15px] font-medium text-[var(--text-primary)]">
@@ -280,8 +302,14 @@ export function Dashboard() {
                 <Area
                   type="monotone"
                   dataKey="collected"
-                  stroke={isDark ? '#FF7300' : '#C84E06'}
-                  strokeWidth={2}
+                  stroke={isDark ? '#FF6B00' : '#C84E06'}
+                  strokeWidth={2.2}
+                  activeDot={{
+                    r: 5,
+                    fill: isDark ? '#F5F4F0' : '#FFFFFF',
+                    stroke: isDark ? '#FF6B00' : '#C84E06',
+                    strokeWidth: 3,
+                  }}
                   fill="url(#dashAmberFill)"
                 />
               </AreaChart>
@@ -289,8 +317,8 @@ export function Dashboard() {
           </div>
         </div>
 
-        {/* Single rich obsidian/amber moment card (Ref 2) */}
-        <div className="lg:col-span-4 invox-moment-card rounded-[14px] p-6 flex flex-col justify-between gap-6">
+        {/* Single rich obsidian/amber moment card (Comp C) */}
+        <div className="lg:col-span-4 invox-moment-card invox-card-rim rounded-[14px] p-6 flex flex-col justify-between gap-6">
           <div className="flex items-center justify-between">
             <span className="text-[13px] text-[#E6E2DC]/80">Open receivables</span>
             <span className="font-mono-tabular text-[11px] px-2 py-0.5 rounded-[5px] bg-white/10 text-[#FFB06B]">
@@ -344,9 +372,9 @@ export function Dashboard() {
         </div>
       </motion.div>
 
-      {/* Aging Breakdown (Ref 3 horizontal ranked bars) + Top Customers */}
+      {/* Aging Breakdown (Comp C horizontal bars) + Top Customers */}
       <motion.div variants={fadeRise} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-5 rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+        <div className="lg:col-span-5 invox-card-rim rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)]/94 backdrop-blur-sm p-5 space-y-4">
           <h3 className="text-[15px] font-medium text-[var(--text-primary)]">Aging breakdown</h3>
           <div className="space-y-3.5">
             {agingRows.map((row) => (
@@ -370,7 +398,7 @@ export function Dashboard() {
           </div>
         </div>
 
-        <div className="lg:col-span-7 rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] overflow-hidden">
+        <div className="lg:col-span-7 invox-card-rim rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)]/94 backdrop-blur-sm overflow-hidden">
           <div className="px-5 py-4 border-b border-[var(--hairline)] flex items-center justify-between">
             <h3 className="text-[15px] font-medium text-[var(--text-primary)]">Top customers</h3>
             <button
@@ -421,7 +449,7 @@ export function Dashboard() {
       {/* Recent Invoices */}
       <motion.div
         variants={fadeRise}
-        className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] overflow-hidden"
+        className="invox-card-rim rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)]/94 backdrop-blur-sm overflow-hidden"
       >
         <div className="px-5 py-4 border-b border-[var(--hairline)] flex items-center justify-between">
           <h3 className="text-[15px] font-medium text-[var(--text-primary)]">Recent invoices</h3>

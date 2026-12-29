@@ -141,10 +141,10 @@ export function SettingsView() {
   if (!currentWorkspace) return null
 
   const tabs: Array<{ id: SettingsTab; label: string; visible: boolean }> = [
-    { id: 'workspace', label: 'Workspace', visible: true },
+    { id: 'workspace', label: 'Business profile', visible: true },
     { id: 'team', label: 'Team & roles', visible: true },
-    { id: 'audit', label: 'Audit log', visible: can('audit:read') },
-    { id: 'queues', label: 'PDF queue & email', visible: true },
+    { id: 'audit', label: 'Activity log', visible: can('audit:read') },
+    { id: 'queues', label: 'Documents & emails', visible: true },
     { id: 'appearance', label: 'Appearance', visible: true },
   ]
 
@@ -677,9 +677,9 @@ export function SettingsView() {
       {tab === 'queues' && (
         <div className="space-y-6">
           {can('settings:manage') && (
-            <div className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] overflow-hidden">
+            <div className="invox-card-rim rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)]/94 backdrop-blur-sm overflow-hidden">
               <div className="px-4 py-3 border-b border-[var(--hairline)] flex items-center justify-between">
-                <h3 className="text-[14px] font-medium text-[var(--text-primary)]">PDF dead-letter queue</h3>
+                <h3 className="text-[14px] font-medium text-[var(--text-primary)]">Failed PDF exports</h3>
                 <Button variant="ghost" size="sm" onClick={loadQueues}>
                   <RefreshCw size={13} strokeWidth={1.5} />
                   Refresh
@@ -687,7 +687,7 @@ export function SettingsView() {
               </div>
               {dlqJobs.length === 0 ? (
                 <p className="px-4 py-6 text-[13px] text-[var(--text-muted)] text-center">
-                  No failed PDF jobs.
+                  All invoice PDFs exported cleanly.
                 </p>
               ) : (
                 <table className="w-full text-[13px]">
@@ -695,7 +695,7 @@ export function SettingsView() {
                     {dlqJobs.map((j) => (
                       <tr key={j.jobId} className="border-b last:border-b-0 border-[var(--hairline)]">
                         <td className="px-4 py-3 font-mono-tabular text-[12px]">{j.invoiceId.slice(0, 8)}</td>
-                        <td className="px-4 py-3 text-[var(--negative)] text-[12px]">{j.lastError || 'Max attempts exceeded'}</td>
+                        <td className="px-4 py-3 text-[var(--negative)] text-[12px]">{j.lastError || 'Export failed after retries'}</td>
                         <td className="px-4 py-3 text-right">
                           <Button
                             variant="secondary"
@@ -703,7 +703,7 @@ export function SettingsView() {
                             onClick={async () => {
                               try {
                                 await pdfApi.retryDlq(j.jobId)
-                                toast.success('Job re-queued')
+                                toast.success('Export restarted')
                                 await loadQueues()
                               } catch (err: any) {
                                 toast.error(err?.message || 'Retry failed')
@@ -711,7 +711,7 @@ export function SettingsView() {
                             }}
                           >
                             <RotateCcw size={13} strokeWidth={1.5} />
-                            Retry
+                            Retry export
                           </Button>
                         </td>
                       </tr>
@@ -722,14 +722,14 @@ export function SettingsView() {
             </div>
           )}
 
-          <div className="rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="invox-card-rim rounded-[14px] border border-[var(--hairline)] bg-[var(--bg-surface)]/94 backdrop-blur-sm overflow-hidden">
             <div className="px-4 py-3 border-b border-[var(--hairline)] flex items-center gap-2 text-[14px] font-medium text-[var(--text-primary)]">
               <Mail size={15} strokeWidth={1.5} className="text-[var(--text-muted)]" />
               Email delivery log
             </div>
             {emailLogs.length === 0 ? (
               <p className="px-4 py-6 text-[13px] text-[var(--text-muted)] text-center">
-                No queued emails yet.
+                No emails sent yet.
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -755,8 +755,8 @@ export function SettingsView() {
       {tab === 'appearance' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
           {[
-            { dark: false, label: 'Ivory light', desc: 'Warm paper canvas with burnt amber accents', icon: Sun, previewBg: '#FAF8F4', previewCard: '#FFFFFF', previewAccent: '#C84E06' },
-            { dark: true, label: 'Obsidian dark', desc: 'Matte carbon surfaces with ember amber accents', icon: Moon, previewBg: '#0B0B0C', previewCard: '#121214', previewAccent: '#FF7300' },
+            { dark: false, label: 'Ivory light', desc: 'Warm archival paper with burnt amber accents', icon: Sun, previewBg: '#F7F5F0', previewCard: '#FFFFFF', previewAccent: '#C84E06' },
+            { dark: true, label: 'Obsidian dark', desc: 'Matte obsidian surfaces with luminous amber accents', icon: Moon, previewBg: '#08080A', previewCard: '#111114', previewAccent: '#FF6B00' },
           ].map((opt) => {
             const Icon = opt.icon
             const selected = isDark === opt.dark
