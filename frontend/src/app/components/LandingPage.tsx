@@ -25,6 +25,9 @@ import { HeroEclipseShader } from './motion/HeroEclipseShader'
 import { EditorialIvoryBand } from './landing/EditorialIvoryBand'
 import { GatewayCoreBand } from './landing/GatewayCoreBand'
 import { BusinessBentoBand } from './landing/BusinessBentoBand'
+import { PricingBand } from './landing/PricingBand'
+import { FaqBand } from './landing/FaqBand'
+import { CompanyFooter } from './landing/CompanyFooter'
 import { DURATION, EASE_OUT_EXPO } from '../lib/motion'
 import { gsap, ScrollTrigger, useGSAP } from '../lib/gsap'
 
@@ -141,7 +144,8 @@ export function LandingPage() {
               { href: '#preview', label: 'Preview' },
               { href: '#workflow', label: 'Workspaces' },
               { href: '#how-it-works', label: 'How it works' },
-              { href: '#security', label: 'Security' },
+              { href: '#pricing', label: 'Pricing' },
+              { href: '#faq', label: 'FAQ' },
             ].map((item) => (
               <a
                 key={item.href}
@@ -408,54 +412,14 @@ export function LandingPage() {
       {/* Band 4 — Obsidian Spotlight Business Bento */}
       <BusinessBentoBand />
 
-      {/* Band 5 — Breathing Solar-Amber Horizon Closing Band & Quiet Footer */}
-      <section className="relative overflow-hidden bg-[#070709] border-t border-white/[0.06]">
-        <AmbientBackdrop polarity="dark" intensity="expressive" />
+      {/* Band 5 — Transparent 3-Tier SaaS Pricing */}
+      <PricingBand />
 
-        {/* Luminous breathing burnt-amber solar horizon rising from bottom edge */}
-        <div
-          aria-hidden="true"
-          className="invox-animate-eclipse pointer-events-none absolute inset-x-0 bottom-0 h-[260px]"
-          style={{
-            background:
-              'radial-gradient(ellipse 80% 78% at 50% 112%, rgba(255,148,66,0.92) 0%, rgba(255,107,0,0.52) 32%, rgba(160,46,0,0.16) 58%, transparent 78%)',
-          }}
-        />
+      {/* Band 6 — Interactive FAQ Split Accordion */}
+      <FaqBand />
 
-        <div className="relative z-10 max-w-[960px] mx-auto px-6 pt-24 pb-28 text-center">
-          <h2 className="text-[34px] sm:text-[46px] leading-[1.08] tracking-[-0.03em] font-medium text-[#F5F4F0]">
-            Ready to simplify your billing?
-          </h2>
-          <p className="mt-4 text-[15px] sm:text-[16px] text-[#A19D96] max-w-[440px] mx-auto">
-            Set up your first business workspace in under a minute.
-          </p>
-          <div className="mt-8 flex items-center justify-center gap-3.5">
-            <Button
-              variant="accent"
-              size="lg"
-              onClick={handlePrimaryCta}
-              className="rounded-full px-7 shadow-[0_12px_36px_rgba(255,107,0,0.34)]"
-            >
-              {isAuthenticated ? 'Open workspace' : 'Get started'}
-            </Button>
-          </div>
-        </div>
-
-        <footer className="relative z-10 border-t border-white/[0.1] bg-[#070709]/80 backdrop-blur-md">
-          <div className="max-w-[1280px] mx-auto px-6 py-7 flex flex-col sm:flex-row items-center justify-between gap-4 text-[13px] text-[#A19D96]">
-            <InvoxLogo />
-            <div className="flex items-center gap-6 text-[12px]">
-              <span className="font-mono-tabular text-[#8C8780]">Powered by WSO2</span>
-              <button
-                onClick={handlePrimaryCta}
-                className="text-[#F5F4F0] hover:text-[#FF6B00] transition-colors cursor-pointer"
-              >
-                {isAuthenticated ? 'Workspace' : 'Sign in'}
-              </button>
-            </div>
-          </div>
-        </footer>
-      </section>
+      {/* Band 7 — Breathing Solar-Amber Closing CTA & Enterprise Company Footer */}
+      <CompanyFooter isAuthenticated={isAuthenticated} onPrimaryCta={handlePrimaryCta} />
     </div>
   )
 }

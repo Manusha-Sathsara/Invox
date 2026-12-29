@@ -5,12 +5,12 @@ import { ArrowLeft, Check, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '../context/AppContext'
 import { tenantApi } from '../services/invoxApi'
-import { formatMoney, initialsOf, slugify } from '../lib/format'
+import { slugify } from '../lib/format'
 import { SUPPORTED_CURRENCIES } from '../types'
 import { InvoxLogo } from './InvoxLogo'
 import { Button, Field, Input, Select } from './UiPrimitives'
 import { AmbientBackdrop } from './motion/AmbientBackdrop'
-import { SpotlightCard } from './motion/SpotlightCard'
+import { IMacMockup3D } from './motion/IMacMockup3D'
 import { DURATION, EASE_OUT_EXPO } from '../lib/motion'
 
 export function RegisterPage() {
@@ -75,16 +75,11 @@ export function RegisterPage() {
     }
   }
 
-  // Live preview figures updating smoothly on every keystroke
+  // Live preview props updating smoothly on every keystroke inside the 3D iMac display
   const previewName = name.trim() || 'Acme Studio'
   const previewSlug = slug.trim() || 'acme-studio'
   const previewPrefix = (invoicePrefix.trim() || 'INV').toUpperCase()
   const previewTax = Math.max(0, Math.min(100, Number(defaultTaxRate) || 0))
-  const line1 = 5500
-  const line2 = 3000
-  const subtotal = line1 + line2
-  const taxAmount = Math.round(subtotal * (previewTax / 100) * 100) / 100
-  const total = subtotal + taxAmount
 
   return (
     <div className="dark relative min-h-screen bg-[#070709] text-[#F5F4F0] grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
@@ -248,72 +243,19 @@ export function RegisterPage() {
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.42, ease: EASE_OUT_EXPO }}
-          className="relative z-10 w-full max-w-[430px]"
+          transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+          className="relative z-10 w-full"
         >
-          <p className="font-mono-tabular text-[11px] text-[#A19D96] mb-3 text-center lg:text-left">
-            Live invoice preview
+          <p className="font-mono-tabular text-[11px] text-[#A19D96] mb-5 text-center">
+            Live workspace preview
           </p>
-          <SpotlightCard className="rounded-[20px] border border-white/[0.12] bg-[#111115]/95 backdrop-blur-xl p-7 shadow-[0_30px_80px_rgba(0,0,0,0.62)] space-y-6">
-            {/* Business Header */}
-            <div className="flex items-center justify-between gap-3 pb-5 border-b border-white/[0.08]">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-10 h-10 rounded-[10px] bg-[#FF6B00]/15 border border-[#FF6B00]/30 text-[#FF6B00] font-mono-tabular text-[13px] font-medium flex items-center justify-center shrink-0">
-                  {initialsOf(previewName)}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-[16px] font-medium text-[#F5F4F0] truncate">{previewName}</p>
-                  <p className="font-mono-tabular text-[12px] text-[#8C8780] truncate">
-                    invox.app/{previewSlug}
-                  </p>
-                </div>
-              </div>
-              <span className="font-mono-tabular text-[11px] px-2.5 py-1 rounded-[6px] bg-white/[0.07] text-[#FFB06B] shrink-0">
-                {currency}
-              </span>
-            </div>
-
-            {/* Invoice number & tax meta */}
-            <div className="flex items-center justify-between text-[12px]">
-              <div>
-                <p className="font-mono-tabular text-[13px] font-medium text-[#F5F4F0]">
-                  {previewPrefix}-2026-0001
-                </p>
-                <p className="text-[#8C8780] mt-0.5">First automatic sequence</p>
-              </div>
-              <span className="font-mono-tabular text-[#A19D96]">Tax {previewTax}%</span>
-            </div>
-
-            {/* Sample line items reflecting live currency + tax math */}
-            <div className="space-y-2.5 pt-2 border-t border-white/[0.08] text-[13px]">
-              <div className="flex items-center justify-between text-[#D8D4CE]">
-                <span>Brand Strategy &amp; Direction</span>
-                <span className="font-mono-tabular">{formatMoney(line1, currency)}</span>
-              </div>
-              <div className="flex items-center justify-between text-[#D8D4CE]">
-                <span>Product Implementation</span>
-                <span className="font-mono-tabular">{formatMoney(line2, currency)}</span>
-              </div>
-            </div>
-
-            {/* Live calculated totals */}
-            <div className="pt-4 border-t border-white/[0.1] space-y-1.5 text-[13px]">
-              <div className="flex items-center justify-between text-[#8C8780]">
-                <span>Subtotal</span>
-                <span className="font-mono-tabular">{formatMoney(subtotal, currency)}</span>
-              </div>
-              <div className="flex items-center justify-between text-[#8C8780]">
-                <span>Tax ({previewTax}%)</span>
-                <span className="font-mono-tabular">{formatMoney(taxAmount, currency)}</span>
-              </div>
-              <div className="flex items-center justify-between pt-2 text-[17px] font-medium text-[#F5F4F0]">
-                <span>Total</span>
-                <span className="font-mono-tabular text-[#FF6B00]">
-                  {formatMoney(total, currency)}
-                </span>
-              </div>
-            </div>
-          </SpotlightCard>
+          <IMacMockup3D
+            companyName={previewName}
+            slug={previewSlug}
+            currency={currency}
+            invoicePrefix={previewPrefix}
+            taxRate={previewTax}
+          />
         </motion.div>
       </div>
     </div>
