@@ -75,10 +75,10 @@ export function FaqBand() {
               return (
                 <div
                   key={item.q}
-                  className={`invox-card-rim rounded-[14px] border transition-[border-color,background-color] duration-250 ${
+                  className={`invox-card-rim rounded-[14px] border transition-[border-color,background-color] duration-[380ms] ease-[var(--ease-out)] ${
                     isOpen
                       ? 'border-[#FF6B00]/45 bg-[#131214]/95'
-                      : 'border-white/[0.08] bg-[#101013]/88 hover:border-white/[0.16]'
+                      : 'border-white/[0.08] bg-[#101013]/88 hover:border-white/[0.18]'
                   }`}
                 >
                   <button

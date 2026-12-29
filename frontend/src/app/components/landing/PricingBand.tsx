@@ -165,10 +165,10 @@ export function PricingBand() {
             return (
               <SpotlightCard
                 key={plan.id}
-                className={`rounded-[20px] p-7 sm:p-8 flex flex-col justify-between gap-8 border transition-[border-color,transform] duration-300 ${
+                className={`rounded-[20px] p-7 sm:p-8 flex flex-col justify-between gap-8 border transition-[border-color,box-shadow,transform] duration-[400ms] ease-[var(--ease-out)] ${
                   plan.featured
-                    ? 'border-[#FF6B00]/55 bg-[#12100E]/95 shadow-[0_28px_72px_rgba(255,107,0,0.16)] lg:-translate-y-2'
-                    : 'border-white/[0.09] bg-[#101014]/92 hover:border-white/[0.18]'
+                    ? 'border-[#FF6B00]/55 bg-[#12100E]/95 shadow-[0_28px_72px_rgba(255,107,0,0.16)] hover:shadow-[0_34px_84px_rgba(255,107,0,0.22)] lg:-translate-y-2 lg:hover:-translate-y-2.5'
+                    : 'border-white/[0.09] bg-[#101014]/92 hover:border-white/[0.2] hover:-translate-y-0.5'
                 }`}
               >
                 {/* Warm internal corona on featured Growth tier */}

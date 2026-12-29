@@ -129,7 +129,7 @@ export function EditorialIvoryBand() {
 
           <div className="relative z-10 grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-7 items-center">
             {/* Left spatial card: Live paid invoice */}
-            <div className="ivory-card-left invox-spotlight rounded-[16px] border border-black/[0.09] bg-white/88 backdrop-blur-md p-6 shadow-[0_18px_46px_rgba(20,20,19,0.07)]">
+            <div className="ivory-card-left invox-spotlight rounded-[16px] border border-black/[0.09] hover:border-black/[0.18] bg-white/88 backdrop-blur-md p-6 shadow-[0_18px_46px_rgba(20,20,19,0.07)] hover:shadow-[0_24px_56px_rgba(20,20,19,0.11)] transition-[border-color,box-shadow,transform] duration-[380ms] ease-[var(--ease-out)] hover:-translate-y-0.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono-tabular text-[13px] font-medium text-[#141413]">
                   INV-2026-0041
@@ -148,7 +148,7 @@ export function EditorialIvoryBand() {
             </div>
 
             {/* Center elevated spatial card: Team Roles & Access */}
-            <div className="ivory-card-center invox-spotlight rounded-[16px] border border-black/[0.11] bg-white/95 backdrop-blur-md p-6 lg:-mt-7 shadow-[0_24px_60px_rgba(20,20,19,0.1)]">
+            <div className="ivory-card-center invox-spotlight rounded-[16px] border border-black/[0.11] hover:border-black/[0.2] bg-white/95 backdrop-blur-md p-6 lg:-mt-7 shadow-[0_24px_60px_rgba(20,20,19,0.1)] hover:shadow-[0_28px_68px_rgba(20,20,19,0.14)] transition-[border-color,box-shadow,transform] duration-[380ms] ease-[var(--ease-out)] hover:-translate-y-0.5">
               <p className="text-[15px] font-medium text-[#141413]">Team Roles &amp; Access</p>
               <div className="mt-4 flex flex-wrap gap-1.5">
                 {ROLES.map((role, idx) => (
@@ -170,7 +170,7 @@ export function EditorialIvoryBand() {
             </div>
 
             {/* Right spatial card: Instant Branded PDFs */}
-            <div className="ivory-card-right invox-spotlight rounded-[16px] border border-black/[0.09] bg-white/88 backdrop-blur-md p-6 shadow-[0_18px_46px_rgba(20,20,19,0.07)]">
+            <div className="ivory-card-right invox-spotlight rounded-[16px] border border-black/[0.09] hover:border-black/[0.18] bg-white/88 backdrop-blur-md p-6 shadow-[0_18px_46px_rgba(20,20,19,0.07)] hover:shadow-[0_24px_56px_rgba(20,20,19,0.11)] transition-[border-color,box-shadow,transform] duration-[380ms] ease-[var(--ease-out)] hover:-translate-y-0.5">
               <p className="text-[15px] font-medium text-[#141413]">Instant Branded PDFs</p>
               <div className="mt-3.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#C84E06]/10 text-[#C84E06] text-[12px] font-medium">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FF6B00]" />
