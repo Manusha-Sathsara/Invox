@@ -15,6 +15,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -87,13 +89,14 @@ class CustomerServiceImplTest {
         customer.setName("100%_Acme\\Co");
         customer.setEmail("ops@acme.com");
 
-        when(customerRepository.search("%100\\%\\_acme\\\\co%", true, pageable))
+        when(customerRepository.findAll(org.mockito.ArgumentMatchers.<Specification<Customer>>any(), eq(pageable)))
                 .thenReturn(new PageImpl<>(List.of(customer), pageable, 1));
 
         Page<CustomerResponseDTO> result = customerService.getCustomers("100%_Acme\\Co", true, pageable);
 
         assertEquals(1, result.getTotalElements());
-        verify(customerRepository).search("%100\\%\\_acme\\\\co%", true, pageable);
+        assertEquals("%100\\%\\_acme\\\\co%", ReflectionTestUtils.invokeMethod(CustomerServiceImpl.class, "toLikePattern", "100%_Acme\\Co"));
+        verify(customerRepository).findAll(org.mockito.ArgumentMatchers.<Specification<Customer>>any(), eq(pageable));
     }
 
     @Test
@@ -134,6 +137,6 @@ class CustomerServiceImplTest {
 
         assertFalse(customer.isActive());
         verify(customerRepository, times(1)).saveAndFlush(customer);
-        verify(customerRepository, never()).delete(any());
+        verify(customerRepository, never()).delete(any(Customer.class));
     }
 }
