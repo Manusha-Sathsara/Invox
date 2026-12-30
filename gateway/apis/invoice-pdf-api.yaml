@@ -1,0 +1,44 @@
+openapi: 3.0.3
+info:
+  title: Invox Invoice PDF API
+  version: 1.0.0
+  description: PostgreSQL SKIP LOCKED async PDF generation queue and ETag/304 PDF downloads.
+servers:
+  - url: http://localhost:8086/api/v1/invoices
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    WorkspaceToken: { name: X-Workspace-Token, in: header, required: true, schema: { type: string } }
+    IfNoneMatch: { name: If-None-Match, in: header, required: false, schema: { type: string } }
+security:
+  - bearerAuth: []
+paths:
+  /{invoiceId}/pdf/jobs:
+    post:
+      summary: Enqueue async PDF render job (idempotent per invoice version)
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: invoiceId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "202": { description: Queued }, "200": { description: Ready cached job } }
+  /{invoiceId}/pdf/jobs/{jobId}:
+    get:
+      summary: Poll PDF job status
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: invoiceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "404": { description: Not found } }
+  /{invoiceId}/pdf/jobs/{jobId}/download:
+    get:
+      summary: Download rendered PDF (supports ETag / If-None-Match 304)
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { $ref: "#/components/parameters/IfNoneMatch" }
+        - { name: invoiceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: PDF bytes }
+        "304": { description: Not Modified }
+        "404": { description: Missing or expired }
+        "409": { description: Job not ready }

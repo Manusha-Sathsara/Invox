@@ -11,18 +11,21 @@
 [apim.jwt]
 enable = true
 encoding = "base64url"
-generator_impl = "org.wso2.carbon.apimgt.keymgt.token.JWTGenerator"
-claim_dialect = "http://wso2.org/claims"
 header = "X-JWT-Assertion"
 signing_algorithm = "SHA256withRSA"
 enable_user_claims = true
+enable_base64_padding = false
+encode_x5t_without_padding = true
 
-# Optional: validate Asgardeo JWTs directly via JWKS at the Gateway.
-# (Also configure Asgardeo as an Out-of-Band Key Manager in Admin Portal.)
-[[apim.jwt.issuer]]
-name = "https://api.asgardeo.io/t/invox/oauth2/token"
-[apim.jwt.issuer.jwks]
-url = "https://api.asgardeo.io/t/invox/oauth2/jwks"
+# CRITICAL for self-contained external JWTs (Asgardeo): GatewayJWTGeneration uses
+# APIMgtGatewayJWTGeneratorImpl by default (standard base64). Switching to
+# APIMgtGatewayUrlSafeJWTGeneratorImpl emits RFC 7515 base64url for Nimbus JOSE.
+[apim.jwt.gateway_generator]
+impl = "org.wso2.carbon.apimgt.common.gateway.jwtgenerator.APIMgtGatewayUrlSafeJWTGeneratorImpl"
+
+# Note: Configure Asgardeo (https://api.asgardeo.io/t/invox/oauth2/token + JWKS)
+# as an Out-of-Band Key Manager in APIM Admin Portal rather than duplicating
+# [[apim.jwt.issuer]] here, so DevPortal Application subscriptions map cleanly.
 
 # ----------------------------------------------------------------------------
 # 2. Strict CORS — NEVER leave allow_origins = "*" in staging or production.
@@ -32,14 +35,19 @@ url = "https://api.asgardeo.io/t/invox/oauth2/jwks"
 # ----------------------------------------------------------------------------
 [apim.cors]
 enable = true
-allow_origins = ["http://localhost:5173"]
+allow_origins = ["http://localhost:5173", "https://localhost:9443"]
 allow_methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 allow_headers = [
   "Authorization",
+  "Access-Control-Allow-Origin",
   "Content-Type",
+  "SOAPAction",
+  "apikey",
+  "Internal-Key",
   "X-Workspace-Token",
   "Idempotency-Key",
   "X-Correlation-Id",
   "If-None-Match"
 ]
+expose_headers = ["ETag", "X-Correlation-Id", "Content-Disposition"]
 allow_credentials = false
