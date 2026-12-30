@@ -33,7 +33,7 @@ interface AuthBindings {
 }
 
 let bindings: AuthBindings = {
-  getAccessToken: async () => localStorage.getItem('invox_token') || '',
+  getAccessToken: async () => sessionStorage.getItem('invox_token') || '',
   getWorkspaceToken: async () => sessionStorage.getItem('invox_workspace_token') || '',
 }
 

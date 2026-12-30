@@ -14,10 +14,55 @@ const STEPS = [
   'Opening your dashboard',
 ]
 
+// Shares a single in-flight OAuth code exchange across React 18 StrictMode double-mounts
+// so the single-use code is only sent once AND the surviving mounted effect completes navigation.
+const codeExchangeCache = new Map<string, Promise<{ access_token: string; id_token?: string }>>()
+
+function exchangeAuthorizationCode(
+  code: string,
+  returnedState: string | null
+): Promise<{ access_token: string; id_token?: string }> {
+  const existing = codeExchangeCache.get(code)
+  if (existing) return existing
+
+  const expectedState = sessionStorage.getItem('oauth_state')
+  if (!expectedState || !returnedState || returnedState !== expectedState) {
+    sessionStorage.removeItem('oauth_state')
+    sessionStorage.removeItem('pkce_verifier')
+    return Promise.reject(
+      new Error('Sign-in security verification failed (state mismatch). Please try signing in again.')
+    )
+  }
+
+  const verifier = sessionStorage.getItem('pkce_verifier') || ''
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: asgardeoConfig.clientId,
+    code,
+    redirect_uri: asgardeoConfig.afterSignInUrl,
+  })
+  if (verifier) body.set('code_verifier', verifier)
+
+  const promise = fetch(`${asgardeoConfig.baseUrl.replace(/\/+$/, '')}/oauth2/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  }).then(async (tokenRes) => {
+    const tokenData = await tokenRes.json().catch(() => ({}))
+    if (!tokenRes.ok || !tokenData.access_token) {
+      throw new Error(tokenData.error_description || 'Could not complete sign-in.')
+    }
+    return tokenData as { access_token: string; id_token?: string }
+  })
+
+  codeExchangeCache.set(code, promise)
+  return promise
+}
+
 export function AuthCallback() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const { completeSignIn, refreshWorkspaces } = useApp()
+  const { completeSignIn } = useApp()
   const [stepIdx, setStepIdx] = useState(0)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -33,33 +78,18 @@ export function AuthCallback() {
         const code = searchParams.get('code')
         if (!code) throw new Error('Sign-in response was incomplete. Please try again.')
 
-        const verifier = sessionStorage.getItem('pkce_verifier') || ''
-        const body = new URLSearchParams({
-          grant_type: 'authorization_code',
-          client_id: asgardeoConfig.clientId,
-          code,
-          redirect_uri: asgardeoConfig.afterSignInUrl,
-        })
-        if (verifier) body.set('code_verifier', verifier)
-
         if (active) setStepIdx(0)
-        const tokenRes = await fetch(`${asgardeoConfig.baseUrl.replace(/\/+$/, '')}/oauth2/token`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: body.toString(),
-        })
-        const tokenData = await tokenRes.json().catch(() => ({}))
-        if (!tokenRes.ok || !tokenData.access_token) {
-          throw new Error(tokenData.error_description || 'Could not complete sign-in.')
-        }
+        const tokenData = await exchangeAuthorizationCode(code, searchParams.get('state'))
 
-        if (active) setStepIdx(1)
-        await completeSignIn({
+        if (!active) return
+        setStepIdx(1)
+        const workspaces = await completeSignIn({
           accessToken: tokenData.access_token,
           idToken: tokenData.id_token,
         })
-        const workspaces = await refreshWorkspaces()
         sessionStorage.removeItem('pkce_verifier')
+        sessionStorage.removeItem('oauth_state')
+        codeExchangeCache.delete(code)
 
         if (!active) return
         setStepIdx(2)

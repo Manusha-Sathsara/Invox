@@ -11,7 +11,7 @@ import { useAsgardeo } from '@asgardeo/react'
 import { asgardeoConfig } from '../config/asgardeoConfig'
 import { configureApiAuth } from '../services/apiClient'
 import { tenantApi } from '../services/invoxApi'
-import { createPkceChallenge, parseJwt } from '../utils/pkce'
+import { createPkceChallenge, generateOAuthState, parseJwt } from '../utils/pkce'
 import { initialsOf } from '../lib/format'
 import {
   roleHasPermission,
@@ -39,7 +39,7 @@ interface AppContextValue {
   setCommandPaletteOpen: (open: boolean) => void
   can: (permission: InvoxPermission) => boolean
   startSignIn: () => Promise<void>
-  completeSignIn: (payload: { accessToken: string; idToken?: string }) => Promise<void>
+  completeSignIn: (payload: { accessToken: string; idToken?: string }) => Promise<WorkspaceSummary[]>
   signOut: () => void
   refreshWorkspaces: () => Promise<WorkspaceSummary[]>
   refreshPendingInvites: () => Promise<void>
@@ -56,6 +56,48 @@ const WS_TOKEN_KEY = 'invox_workspace_token'
 const WS_EXP_KEY = 'invox_workspace_token_exp'
 const WS_SLUG_KEY = 'invox_workspace_slug'
 const THEME_KEY = 'invox_theme'
+
+function clearStoredAuth() {
+  sessionStorage.removeItem(AUTH_FLAG_KEY)
+  sessionStorage.removeItem(ACCESS_TOKEN_KEY)
+  sessionStorage.removeItem(ID_TOKEN_KEY)
+  sessionStorage.removeItem(USER_KEY)
+  sessionStorage.removeItem(WS_TOKEN_KEY)
+  sessionStorage.removeItem(WS_EXP_KEY)
+  sessionStorage.removeItem(WS_SLUG_KEY)
+  sessionStorage.removeItem('oauth_state')
+  sessionStorage.removeItem('pkce_verifier')
+  // Clean up any legacy localStorage auth keys from earlier builds
+  localStorage.removeItem(AUTH_FLAG_KEY)
+  localStorage.removeItem(ACCESS_TOKEN_KEY)
+  localStorage.removeItem(ID_TOKEN_KEY)
+  localStorage.removeItem(USER_KEY)
+}
+
+function hasValidStoredSession(): boolean {
+  if (sessionStorage.getItem(AUTH_FLAG_KEY) !== 'true') {
+    // Purge legacy localStorage auth artifacts if present
+    if (localStorage.getItem(ACCESS_TOKEN_KEY) || localStorage.getItem(AUTH_FLAG_KEY)) {
+      clearStoredAuth()
+    }
+    return false
+  }
+  const token = sessionStorage.getItem(ACCESS_TOKEN_KEY)
+  if (!token) {
+    clearStoredAuth()
+    return false
+  }
+  const claims = parseJwt(token)
+  if (!claims) {
+    clearStoredAuth()
+    return false
+  }
+  if (typeof claims.exp === 'number' && claims.exp * 1000 <= Date.now() + 15_000) {
+    clearStoredAuth()
+    return false
+  }
+  return true
+}
 
 function userFromClaims(claims: Record<string, any>): AppUser {
   const email: string = claims.email || claims.preferred_username || claims.username || ''
@@ -93,15 +135,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return true
   })
 
-  const [isAuthenticated, setIsAuthenticated] = useState(() => localStorage.getItem(AUTH_FLAG_KEY) === 'true')
+  const [isAuthenticated, setIsAuthenticated] = useState(() => hasValidStoredSession())
   const [authLoading, setAuthLoading] = useState(false)
   const [workspacesLoading, setWorkspacesLoading] = useState(false)
   const [gatewayOffline, setGatewayOffline] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
 
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() => {
+    if (!hasValidStoredSession()) return null
     try {
-      const raw = localStorage.getItem(USER_KEY)
+      const raw = sessionStorage.getItem(USER_KEY)
       return raw ? (JSON.parse(raw) as AppUser) : null
     } catch {
       return null
@@ -109,6 +152,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   })
 
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([])
+  const workspacesRef = useRef<WorkspaceSummary[]>([])
   const [currentWorkspace, setCurrentWorkspace] = useState<WorkspaceSummary | null>(null)
   const [pendingInvites, setPendingInvites] = useState<InvitationResponse[]>([])
   const currentSlugRef = useRef<string | null>(sessionStorage.getItem(WS_SLUG_KEY))
@@ -144,14 +188,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const sdkToken = await asgardeo.getAccessToken()
         if (sdkToken) {
-          localStorage.setItem(ACCESS_TOKEN_KEY, sdkToken)
+          sessionStorage.setItem(ACCESS_TOKEN_KEY, sdkToken)
           return sdkToken
         }
       } catch {
         // fall through to stored PKCE token
       }
     }
-    return localStorage.getItem(ACCESS_TOKEN_KEY) || ''
+    return sessionStorage.getItem(ACCESS_TOKEN_KEY) || ''
   }, [asgardeo])
 
   const mintWorkspaceToken = useCallback(async (slug: string): Promise<string> => {
@@ -208,7 +252,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [getAccessToken, getWorkspaceToken, mintWorkspaceToken])
 
   const refreshPendingInvites = useCallback(async () => {
-    if (!localStorage.getItem(ACCESS_TOKEN_KEY)) return
+    if (!sessionStorage.getItem(ACCESS_TOKEN_KEY)) return
     try {
       const list = await tenantApi.getMyInvitations()
       setPendingInvites(Array.isArray(list) ? list : [])
@@ -218,7 +262,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const refreshWorkspaces = useCallback(async (): Promise<WorkspaceSummary[]> => {
-    if (!localStorage.getItem(ACCESS_TOKEN_KEY)) {
+    if (!sessionStorage.getItem(ACCESS_TOKEN_KEY)) {
+      workspacesRef.current = []
       setWorkspaces([])
       setCurrentWorkspace(null)
       return []
@@ -227,6 +272,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const list = await tenantApi.getMyWorkspaces()
       const safeList = Array.isArray(list) ? list : []
+      workspacesRef.current = safeList
       setWorkspaces(safeList)
       setGatewayOffline(false)
       if (safeList.length > 0) {
@@ -241,6 +287,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch (err: any) {
       if (err?.status === 0) {
         setGatewayOffline(true)
+      } else if (err?.status === 401) {
+        // Access token expired or rejected by Gateway — clear stale session cleanly
+        clearStoredAuth()
+        currentSlugRef.current = null
+        workspacesRef.current = []
+        setIsAuthenticated(false)
+        setCurrentUser(null)
+        setWorkspaces([])
+        setCurrentWorkspace(null)
+        setPendingInvites([])
       }
       return []
     } finally {
@@ -250,7 +306,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const selectWorkspace = useCallback(
     async (slug: string): Promise<boolean> => {
-      const target = workspaces.find((w) => w.slug.toLowerCase() === slug.toLowerCase())
+      const target = workspacesRef.current.find(
+        (w) => w.slug.toLowerCase() === slug.toLowerCase()
+      )
       if (!target) return false
       sessionStorage.removeItem(WS_TOKEN_KEY)
       sessionStorage.removeItem(WS_EXP_KEY)
@@ -259,7 +317,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const token = await mintWorkspaceToken(target.slug)
       return Boolean(token)
     },
-    [workspaces, mintWorkspaceToken]
+    [mintWorkspaceToken]
   )
 
   useEffect(() => {
@@ -269,29 +327,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [isAuthenticated, refreshWorkspaces, refreshPendingInvites])
 
-  // Sync if Asgardeo SDK session is active
+  // Sync if Asgardeo SDK session is active AND holds a valid non-expired JWT
   useEffect(() => {
-    if (asgardeo?.isSignedIn) {
-      setIsAuthenticated(true)
-      localStorage.setItem(AUTH_FLAG_KEY, 'true')
-      asgardeo
-        .getDecodedIdToken?.()
-        .then((claims: any) => {
-          if (claims) {
-            const user = userFromClaims(claims)
-            setCurrentUser(user)
-            localStorage.setItem(USER_KEY, JSON.stringify(user))
-          }
-        })
-        .catch(() => {})
+    if (!asgardeo?.isSignedIn) return
+    let cancelled = false
+    Promise.resolve(asgardeo.getAccessToken?.())
+      .then(async (token: any) => {
+        if (cancelled || typeof token !== 'string' || !token) return
+        const claims = parseJwt(token)
+        if (!claims || (typeof claims.exp === 'number' && claims.exp * 1000 <= Date.now() + 15_000)) {
+          return
+        }
+        sessionStorage.setItem(ACCESS_TOKEN_KEY, token)
+        sessionStorage.setItem(AUTH_FLAG_KEY, 'true')
+        const idClaims = (await asgardeo.getDecodedIdToken?.().catch(() => null)) || claims
+        if (cancelled) return
+        const user = userFromClaims(idClaims)
+        setCurrentUser(user)
+        sessionStorage.setItem(USER_KEY, JSON.stringify(user))
+        setIsAuthenticated(true)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
     }
-  }, [asgardeo?.isSignedIn])
+  }, [asgardeo])
 
   const startSignIn = useCallback(async () => {
     setAuthLoading(true)
     try {
       const { verifier, challenge } = await createPkceChallenge()
+      const state = generateOAuthState()
       sessionStorage.setItem('pkce_verifier', verifier)
+      sessionStorage.setItem('oauth_state', state)
       const params = new URLSearchParams({
         client_id: asgardeoConfig.clientId,
         response_type: 'code',
@@ -299,6 +367,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         redirect_uri: asgardeoConfig.afterSignInUrl,
         code_challenge: challenge,
         code_challenge_method: 'S256',
+        state,
       })
       window.location.href = `${asgardeoConfig.baseUrl.replace(/\/+$/, '')}/oauth2/authorize?${params.toString()}`
     } finally {
@@ -308,38 +377,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const completeSignIn = useCallback(
     async ({ accessToken, idToken }: { accessToken: string; idToken?: string }) => {
-      localStorage.setItem(ACCESS_TOKEN_KEY, accessToken)
-      if (idToken) localStorage.setItem(ID_TOKEN_KEY, idToken)
-      localStorage.setItem(AUTH_FLAG_KEY, 'true')
+      sessionStorage.setItem(ACCESS_TOKEN_KEY, accessToken)
+      if (idToken) sessionStorage.setItem(ID_TOKEN_KEY, idToken)
+      sessionStorage.setItem(AUTH_FLAG_KEY, 'true')
       const claims = parseJwt(idToken || accessToken) || {}
       const user = userFromClaims(claims)
-      localStorage.setItem(USER_KEY, JSON.stringify(user))
+      sessionStorage.setItem(USER_KEY, JSON.stringify(user))
       setCurrentUser(user)
       setIsAuthenticated(true)
-      await Promise.all([refreshWorkspaces(), refreshPendingInvites()])
+      const [loadedWorkspaces] = await Promise.all([refreshWorkspaces(), refreshPendingInvites()])
+      return loadedWorkspaces
     },
     [refreshWorkspaces, refreshPendingInvites]
   )
 
   const signOut = useCallback(() => {
+    const idTokenHint = sessionStorage.getItem(ID_TOKEN_KEY)
     setIsAuthenticated(false)
     setCurrentUser(null)
     setWorkspaces([])
     setCurrentWorkspace(null)
     setPendingInvites([])
     currentSlugRef.current = null
-    localStorage.removeItem(AUTH_FLAG_KEY)
-    localStorage.removeItem(ACCESS_TOKEN_KEY)
-    localStorage.removeItem(ID_TOKEN_KEY)
-    localStorage.removeItem(USER_KEY)
+    clearStoredAuth()
     sessionStorage.clear()
-    try {
-      asgardeo?.signOut?.()
-    } catch {
-      // ignore SDK signOut failure offline
+    if (idTokenHint) {
+      const logoutParams = new URLSearchParams({
+        id_token_hint: idTokenHint,
+        post_logout_redirect_uri: asgardeoConfig.afterSignOutUrl,
+      })
+      window.location.href = `${asgardeoConfig.baseUrl.replace(/\/+$/, '')}/oidc/logout?${logoutParams.toString()}`
+      return
     }
     window.location.href = '/'
-  }, [asgardeo])
+  }, [])
 
   const currentRole = currentWorkspace?.role ?? null
   const can = useCallback((perm: InvoxPermission) => roleHasPermission(currentRole, perm), [currentRole])
