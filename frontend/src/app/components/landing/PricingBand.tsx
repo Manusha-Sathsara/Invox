@@ -94,7 +94,7 @@ export function PricingBand() {
       navigate(currentWorkspace ? `/${currentWorkspace.slug}/dashboard` : '/register')
       return
     }
-    navigate('/register')
+    navigate('/login')
   }
 
   return (

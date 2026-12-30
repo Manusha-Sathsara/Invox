@@ -15,7 +15,7 @@ import { DURATION, EASE_OUT_EXPO } from '../lib/motion'
 
 export function RegisterPage() {
   const navigate = useNavigate()
-  const { isAuthenticated, startSignIn, refreshWorkspaces, selectWorkspace, currentUser } = useApp()
+  const { isAuthenticated, startSignIn, signOut, refreshWorkspaces, selectWorkspace, currentUser } = useApp()
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [slugTouched, setSlugTouched] = useState(false)
@@ -113,9 +113,21 @@ export function RegisterPage() {
               Set up your business
             </h1>
             <p className="mt-1.5 text-[14px] text-[#A19D96]">
-              {currentUser?.email
-                ? `Signed in as ${currentUser.email}`
-                : 'Configure your billing profile, then sign in to launch.'}
+              {isAuthenticated && currentUser?.email ? (
+                <>
+                  Signed in as <span className="text-[#F5F4F0]">{currentUser.email}</span>
+                  {' · '}
+                  <button
+                    type="button"
+                    onClick={signOut}
+                    className="text-[#FF6B00] hover:underline cursor-pointer"
+                  >
+                    Sign out
+                  </button>
+                </>
+              ) : (
+                'Configure your billing profile, then sign in to launch.'
+              )}
             </p>
           </div>
 
@@ -219,10 +231,25 @@ export function RegisterPage() {
         </motion.div>
 
         <div className="relative z-10 text-[12px] text-[#726E68]">
-          Already have a workspace?{' '}
-          <Link to="/login" className="text-[#F5F4F0] hover:text-[#FF6B00] transition-colors">
-            Sign in
-          </Link>
+          {isAuthenticated ? (
+            <>
+              Want to switch accounts?{' '}
+              <button
+                type="button"
+                onClick={signOut}
+                className="text-[#F5F4F0] hover:text-[#FF6B00] transition-colors cursor-pointer"
+              >
+                Sign out
+              </button>
+            </>
+          ) : (
+            <>
+              Already have a workspace?{' '}
+              <Link to="/login" className="text-[#F5F4F0] hover:text-[#FF6B00] transition-colors">
+                Sign in
+              </Link>
+            </>
+          )}
         </div>
       </div>
 

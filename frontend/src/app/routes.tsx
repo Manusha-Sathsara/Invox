@@ -1,4 +1,5 @@
 import { createBrowserRouter, Navigate, Outlet } from 'react-router'
+import { Toaster } from 'sonner'
 import { AppProvider, useApp } from './context/AppContext'
 import { LandingPage } from './components/LandingPage'
 import { LoginPage } from './components/LoginPage'
@@ -22,6 +23,24 @@ function RootInner() {
       <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-200">
         <Outlet />
       </div>
+      <Toaster
+        theme={isDark ? 'dark' : 'light'}
+        position="bottom-right"
+        richColors={false}
+        toastOptions={{
+          style: {
+            background: isDark ? '#141418' : '#FFFFFF',
+            color: isDark ? '#F5F4F0' : '#141413',
+            border: isDark ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(20,20,19,0.12)',
+            borderRadius: '12px',
+            fontSize: '13px',
+            fontFamily: 'var(--font-sans)',
+            boxShadow: isDark
+              ? '0 18px 42px rgba(0,0,0,0.58)'
+              : '0 12px 30px rgba(20,20,19,0.1)',
+          },
+        }}
+      />
     </div>
   )
 }
@@ -43,6 +62,7 @@ export const router = createBrowserRouter([
       { path: 'login', Component: LoginPage },
       { path: 'register', Component: RegisterPage },
       { path: 'invite', Component: InvitePage },
+      { path: 'invitations/accept', Component: InvitePage },
       { path: 'callback', Component: AuthCallback },
       { path: 'auth/callback', Component: AuthCallback },
       { path: '404', Component: NotFoundPage },

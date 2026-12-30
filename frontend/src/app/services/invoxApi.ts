@@ -40,12 +40,17 @@ export const tenantApi = {
       body: JSON.stringify(payload),
     }),
 
-  getMyWorkspaces: () =>
-    apiRequest<WorkspaceSummary[]>({
+  getMyWorkspaces: async (): Promise<WorkspaceSummary[]> => {
+    const raw = await apiRequest<Array<WorkspaceSummary & { tenantId?: string }>>({
       service: 'tenants',
       path: '/my-workspaces',
       identityOnly: true,
-    }),
+    })
+    return (Array.isArray(raw) ? raw : []).map((w) => ({
+      ...w,
+      id: w.id || w.tenantId || w.slug,
+    }))
+  },
 
   checkSlug: (slug: string) =>
     apiRequest<{ slug: string; available: boolean }>({
@@ -69,14 +74,26 @@ export const tenantApi = {
       identityOnly: true,
     }),
 
-  acceptInvitation: (payload: { token?: string; invitationId?: string }) =>
-    apiRequest<WorkspaceSummary>({
+  acceptInvitation: async (payload: { token?: string; invitationId?: string }): Promise<WorkspaceSummary> => {
+    const raw = await apiRequest<
+      Partial<WorkspaceSummary> & { tenantId?: string; tenantSlug?: string; tenantName?: string }
+    >({
       service: 'tenants',
       path: '/invitations/accept',
       method: 'POST',
       identityOnly: true,
       body: JSON.stringify(payload),
-    }),
+    })
+    return {
+      id: raw.id || raw.tenantId || '',
+      slug: raw.slug || raw.tenantSlug || '',
+      name: raw.name || raw.tenantName || 'Workspace',
+      currency: raw.currency || 'USD',
+      role: raw.role || 'VIEWER',
+      status: raw.status || 'ACTIVE',
+      membershipVersion: raw.membershipVersion,
+    }
+  },
 
   declineInvitation: (invitationId: string) =>
     apiRequest<void>({
@@ -157,11 +174,14 @@ export const tenantApi = {
       body: JSON.stringify({ targetMembershipId }),
     }),
 
-  listInvitations: () =>
-    apiRequest<InvitationResponse[]>({
+  listInvitations: async (): Promise<InvitationResponse[]> => {
+    const raw = await apiRequest<InvitationResponse[] | PageResponse<InvitationResponse>>({
       service: 'tenants',
       path: '/current/invitations',
-    }),
+    })
+    if (Array.isArray(raw)) return raw
+    return Array.isArray(raw?.content) ? raw.content : []
+  },
 
   createInvitation: (payload: { email: string; role: Exclude<WorkspaceRole, 'OWNER'> }) =>
     apiRequest<InvitationResponse>({
