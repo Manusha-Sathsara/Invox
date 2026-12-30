@@ -40,6 +40,7 @@ public record CreateWorkspaceRequest(
         String address,
 
         @Size(max = 500)
+        @Pattern(regexp = "^$|^https://\\S+$", message = "Logo URL must be a valid https:// URL")
         String logoUrl,
 
         @Size(max = 1000)
