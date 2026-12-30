@@ -249,79 +249,99 @@ export function Dashboard() {
             </div>
           </div>
 
-          <div className="h-[290px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={summary?.series || []}
-                margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
-              >
-                <defs>
-                  <linearGradient id="dashAmberFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={isDark ? '#FF7300' : '#C84E06'} stopOpacity={0.28} />
-                    <stop offset="100%" stopColor={isDark ? '#FF7300' : '#C84E06'} stopOpacity={0.01} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid
-                  vertical={false}
-                  stroke={isDark ? 'rgba(255,255,255,0.06)' : 'rgba(18,18,16,0.06)'}
-                />
-                <XAxis
-                  dataKey="label"
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: isDark ? '#827E78' : '#767168', fontSize: 12 }}
-                />
-                <YAxis
-                  axisLine={false}
-                  tickLine={false}
-                  width={56}
-                  tick={{ fill: isDark ? '#827E78' : '#767168', fontSize: 11 }}
-                  tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
-                />
-                <Tooltip
-                  contentStyle={{
-                    background: isDark ? '#1A1A1D' : '#FFFFFF',
-                    border: isDark ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(18,18,16,0.1)',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    color: isDark ? '#F4F3EF' : '#141413',
-                  }}
-                  formatter={(value: any, name: any) => [
-                    formatMoney(Number(value), currency),
-                    name === 'collected' ? 'Collected' : 'Issued',
-                  ]}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="issued"
-                  stroke={isDark ? 'rgba(244,243,239,0.28)' : 'rgba(20,20,19,0.24)'}
-                  strokeWidth={1.5}
-                  strokeDasharray="4 4"
-                  fill="none"
-                />
-                <Area
-                  type="monotone"
-                  dataKey="collected"
-                  stroke={isDark ? '#FF6B00' : '#C84E06'}
-                  strokeWidth={2.2}
-                  activeDot={{
-                    r: 5,
-                    fill: isDark ? '#F5F4F0' : '#FFFFFF',
-                    stroke: isDark ? '#FF6B00' : '#C84E06',
-                    strokeWidth: 3,
-                  }}
-                  fill="url(#dashAmberFill)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+          <div className="relative h-[290px] w-full">
+            {(summary?.series || []).length === 0 ||
+            (summary?.series || []).every((p) => Number(p.issued) === 0 && Number(p.collected) === 0) ? (
+              <div className="h-full flex flex-col items-center justify-center text-center px-4 rounded-[10px] border border-dashed border-[var(--hairline-strong)] bg-[var(--bg-canvas)]/55">
+                <p className="text-[14px] font-medium text-[var(--text-primary)]">
+                  No billing activity in this period yet
+                </p>
+                <p className="mt-1 text-[12px] text-[var(--text-muted)] max-w-xs">
+                  Create and issue your first invoice to see monthly issued and collected trends live.
+                </p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart
+                  data={summary?.series || []}
+                  margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="dashAmberFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={isDark ? '#FF7300' : '#C84E06'} stopOpacity={0.28} />
+                      <stop offset="100%" stopColor={isDark ? '#FF7300' : '#C84E06'} stopOpacity={0.01} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    vertical={false}
+                    stroke={isDark ? 'rgba(255,255,255,0.06)' : 'rgba(18,18,16,0.06)'}
+                  />
+                  <XAxis
+                    dataKey="label"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: isDark ? '#827E78' : '#767168', fontSize: 12 }}
+                  />
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    width={56}
+                    tick={{ fill: isDark ? '#827E78' : '#767168', fontSize: 11 }}
+                    tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: isDark ? '#1A1A1D' : '#FFFFFF',
+                      border: isDark ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(18,18,16,0.1)',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      color: isDark ? '#F4F3EF' : '#141413',
+                    }}
+                    formatter={(value: any, name: any) => [
+                      formatMoney(Number(value), currency),
+                      name === 'collected' ? 'Collected' : 'Issued',
+                    ]}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="issued"
+                    stroke={isDark ? 'rgba(244,243,239,0.28)' : 'rgba(20,20,19,0.24)'}
+                    strokeWidth={1.5}
+                    strokeDasharray="4 4"
+                    fill="none"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="collected"
+                    stroke={isDark ? '#FF6B00' : '#C84E06'}
+                    strokeWidth={2.2}
+                    activeDot={{
+                      r: 5,
+                      fill: isDark ? '#F5F4F0' : '#FFFFFF',
+                      stroke: isDark ? '#FF6B00' : '#C84E06',
+                      strokeWidth: 3,
+                    }}
+                    fill="url(#dashAmberFill)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
-        {/* Single rich obsidian/amber moment card (Comp C) */}
-        <div className="lg:col-span-4 invox-moment-card invox-card-rim rounded-[14px] p-6 flex flex-col justify-between gap-6">
+        {/* Single rich moment card — obsidian glow in dark mode, warm copper-ivory highlight in light mode */}
+        <div className="lg:col-span-4 invox-moment-card invox-card-rim rounded-[14px] p-6 flex flex-col justify-between gap-6 transition-colors duration-300">
           <div className="flex items-center justify-between">
-            <span className="text-[13px] text-[#E6E2DC]/80">Open receivables</span>
-            <span className="font-mono-tabular text-[11px] px-2 py-0.5 rounded-[5px] bg-white/10 text-[#FFB06B]">
+            <span className={`text-[13px] ${isDark ? 'text-[#E6E2DC]/80' : 'text-[#59554E]'}`}>
+              Open receivables
+            </span>
+            <span
+              className={`font-mono-tabular text-[11px] px-2 py-0.5 rounded-[5px] ${
+                isDark
+                  ? 'bg-white/10 text-[#FFB06B]'
+                  : 'bg-[#C84E06]/10 text-[#C84E06] font-medium'
+              }`}
+            >
               {currency}
             </span>
           </div>
@@ -330,22 +350,38 @@ export function Dashboard() {
             <p className="text-[36px] leading-none font-medium tracking-[-0.03em] tabular-nums">
               {formatMoney(summary?.outstandingTotal ?? 0, currency)}
             </p>
-            <p className="text-[12px] text-[#E6E2DC]/70 mt-2.5">
+            <p className={`text-[12px] mt-2.5 ${isDark ? 'text-[#E6E2DC]/70' : 'text-[#59554E]'}`}>
               {formatMoney(summary?.overdueTotal ?? 0, currency)} overdue across{' '}
               <span className="font-mono-tabular">{summary?.overdueCount ?? 0}</span> invoices
             </p>
           </div>
 
-          <div className="space-y-2.5 pt-4 border-t border-white/10">
+          <div
+            className={`space-y-2.5 pt-4 border-t ${
+              isDark ? 'border-white/10' : 'border-[#141413]/10'
+            }`}
+          >
             <div className="flex items-center justify-between text-[12px]">
-              <span className="text-[#E6E2DC]/70">Collection progress</span>
-              <span className="font-mono-tabular text-[#FFB06B]">
+              <span className={isDark ? 'text-[#E6E2DC]/70' : 'text-[#59554E]'}>
+                Collection progress
+              </span>
+              <span
+                className={`font-mono-tabular font-medium ${
+                  isDark ? 'text-[#FFB06B]' : 'text-[#C84E06]'
+                }`}
+              >
                 {Math.round(summary?.paidRate ?? 0)}%
               </span>
             </div>
-            <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div
+              className={`h-1.5 rounded-full overflow-hidden ${
+                isDark ? 'bg-white/10' : 'bg-[#141413]/10'
+              }`}
+            >
               <div
-                className="h-full w-full origin-left rounded-full bg-[#FF7300] transition-transform duration-[420ms] ease-[var(--ease-out)]"
+                className={`h-full w-full origin-left rounded-full transition-transform duration-[420ms] ease-[var(--ease-out)] ${
+                  isDark ? 'bg-[#FF7300]' : 'bg-[#C84E06]'
+                }`}
                 style={{
                   transform: `scaleX(${Math.min(1, Math.max(0, (summary?.paidRate ?? 0) / 100))})`,
                 }}
@@ -355,7 +391,11 @@ export function Dashboard() {
               {can('invoices:write') && (
                 <button
                   onClick={() => navigate(`${base}/invoices/new`)}
-                  className="flex-1 h-9 rounded-[8px] bg-[#FF7300] hover:bg-[#FF8624] text-[#141413] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  className={`invox-press flex-1 h-9 rounded-[8px] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    isDark
+                      ? 'bg-[#FF7300] hover:bg-[#FF8624] text-[#141413]'
+                      : 'bg-[#C84E06] hover:bg-[#AE4304] text-white shadow-[0_6px_16px_rgba(200,78,6,0.22)]'
+                  }`}
                 >
                   <Plus size={14} strokeWidth={1.75} />
                   New invoice
@@ -363,7 +403,11 @@ export function Dashboard() {
               )}
               <button
                 onClick={() => navigate(`${base}/invoices`)}
-                className="h-9 px-3.5 rounded-[8px] bg-white/10 hover:bg-white/15 text-[#F4F3EF] text-[13px] font-medium transition-colors cursor-pointer"
+                className={`invox-press h-9 px-3.5 rounded-[8px] text-[13px] font-medium transition-colors cursor-pointer ${
+                  isDark
+                    ? 'bg-white/10 hover:bg-white/15 text-[#F4F3EF]'
+                    : 'bg-[#141413]/[0.06] hover:bg-[#141413]/[0.11] text-[#141413]'
+                }`}
               >
                 View all
               </button>

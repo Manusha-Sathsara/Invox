@@ -234,18 +234,31 @@
   }
 }
 
-/* Signature single rich card moment (backlit obsidian + warm copper-amber studio glow) */
+/* Signature single rich card moment — adapts cleanly across Obsidian Dark & Archival Ivory Light */
 .invox-moment-card {
   position: relative;
   background: radial-gradient(
       125% 95% at 92% 8%,
-      rgba(255, 107, 0, 0.36) 0%,
+      rgba(255, 107, 0, 0.34) 0%,
       rgba(200, 78, 6, 0.14) 38%,
       rgba(17, 17, 20, 0.98) 76%
     ),
     #111114;
   color: #f5f4f0;
   border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.theme-light .invox-moment-card {
+  background: radial-gradient(
+      120% 95% at 94% 6%,
+      rgba(200, 78, 6, 0.14) 0%,
+      rgba(255, 107, 0, 0.05) 42%,
+      rgba(255, 253, 249, 0.98) 78%
+    ),
+    #fffdf9;
+  color: #141413;
+  border: 1px solid rgba(200, 78, 6, 0.22);
+  box-shadow: 0 12px 32px rgba(200, 78, 6, 0.07), 0 1px 2px rgba(20, 20, 19, 0.04);
 }
 
 .invox-paper-invoice {

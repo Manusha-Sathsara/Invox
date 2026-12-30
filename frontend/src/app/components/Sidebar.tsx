@@ -20,7 +20,7 @@ import {
 import { useApp } from '../context/AppContext'
 import { InvoxLogo } from './InvoxLogo'
 import { Kbd } from './UiPrimitives'
-import { DURATION, EASE_DRAWER, EASE_OUT_EXPO, SPRING_INDICATOR } from '../lib/motion'
+import { DURATION, EASE_OUT_EXPO, SPRING_INDICATOR } from '../lib/motion'
 
 export type NavSection = 'dashboard' | 'invoices' | 'customers' | 'products' | 'settings'
 
@@ -38,6 +38,10 @@ const MAIN_ITEMS: Array<{ id: NavSection; label: string; icon: typeof LayoutDash
   { id: 'customers', label: 'Customers', icon: Users },
   { id: 'products', label: 'Products', icon: Package },
 ]
+
+const RAIL_SPRING = { type: 'spring' as const, stiffness: 310, damping: 33, mass: 0.85 }
+const DRAWER_SPRING = { type: 'spring' as const, stiffness: 340, damping: 34, mass: 0.85 }
+const LABEL_TRANSITION = { duration: 0.2, ease: EASE_OUT_EXPO }
 
 export function Sidebar({
   active,
@@ -67,73 +71,73 @@ export function Sidebar({
 
   const sidebarContent = (isMobileDrawer: boolean) => {
     const isRail = !isMobileDrawer && collapsed
+    const expandedWidth = isMobileDrawer ? 260 : 244
+
     return (
-      <aside
-        className={`relative z-20 flex flex-col h-full bg-[var(--bg-surface)]/95 backdrop-blur-md border-r border-[var(--hairline)] ${
-          isRail ? 'w-[80px] px-3' : 'w-[240px] px-4'
-        } py-4`}
+      <motion.aside
+        initial={false}
+        animate={{ width: isRail ? 76 : expandedWidth }}
+        transition={RAIL_SPRING}
+        className="relative z-20 flex flex-col h-full bg-[var(--bg-surface)]/95 backdrop-blur-xl border-r border-[var(--hairline)] px-3.5 py-4 overflow-hidden select-none"
       >
-        {/* Brand + Collapse toggle (4px/8px grid per Ref 4) */}
-        <div
-          className={`flex items-center h-8 mb-4 ${isRail ? 'justify-center' : 'justify-between px-1'}`}
-        >
+        {/* Brand + Collapse/Expand Toggle (fixed left icon anchor — zero jump) */}
+        <div className="flex items-center justify-between h-9 mb-4 px-1">
           <button
             onClick={() => goTo('dashboard')}
-            className="text-[var(--text-primary)] cursor-pointer flex items-center"
+            className="text-[var(--text-primary)] cursor-pointer flex items-center min-w-0 overflow-hidden"
             aria-label="Invox overview"
           >
             <InvoxLogo compact={isRail} />
           </button>
-          {!isMobileDrawer && !isRail && (
-            <button
-              onClick={() => onCollapsedChange(true)}
-              className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors cursor-pointer"
-              aria-label="Collapse sidebar"
+
+          {!isMobileDrawer && (
+            <motion.button
+              layout
+              onClick={() => onCollapsedChange(!collapsed)}
+              transition={RAIL_SPRING}
+              className="w-7 h-7 rounded-[7px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors duration-200 cursor-pointer flex-shrink-0"
+              aria-label={isRail ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={isRail ? 'Expand sidebar' : 'Collapse sidebar'}
             >
-              <PanelLeftClose size={16} strokeWidth={1.5} />
-            </button>
+              {isRail ? (
+                <PanelLeftOpen size={15} strokeWidth={1.6} />
+              ) : (
+                <PanelLeftClose size={15} strokeWidth={1.6} />
+              )}
+            </motion.button>
           )}
         </div>
 
-        {!isMobileDrawer && isRail && (
-          <button
-            onClick={() => onCollapsedChange(false)}
-            className="w-9 h-8 mx-auto mb-4 rounded-[8px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors cursor-pointer"
-            aria-label="Expand sidebar"
-            title="Expand sidebar"
-          >
-            <PanelLeftOpen size={16} strokeWidth={1.5} />
-          </button>
-        )}
-
         {/* Workspace Switcher */}
-        <div className="relative mb-4">
+        <div className="relative mb-3.5">
           <button
             onClick={() => setWsOpen((o) => !o)}
-            className={`w-full h-10 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-raised)] transition-colors flex items-center cursor-pointer ${
-              isRail ? 'justify-center px-0' : 'justify-between px-2.5 gap-2'
-            }`}
+            className="w-full h-10 rounded-[9px] border border-[var(--hairline)] bg-[var(--bg-canvas)]/90 hover:bg-[var(--bg-raised)] hover:border-[var(--hairline-strong)] transition-colors duration-200 flex items-center px-[11px] gap-2.5 cursor-pointer overflow-hidden"
             title={isRail ? currentWorkspace?.name : undefined}
           >
-            <span className="flex items-center gap-2 min-w-0">
-              <span className="w-6 h-6 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent)] font-mono-tabular text-[11px] font-medium flex items-center justify-center flex-shrink-0">
-                {(currentWorkspace?.name || 'W').slice(0, 2).toUpperCase()}
-              </span>
-              {!isRail && (
-                <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                  {currentWorkspace?.name || 'Workspace'}
-                </span>
-              )}
+            <span className="w-6 h-6 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent)] font-mono-tabular text-[11px] font-medium flex items-center justify-center flex-shrink-0">
+              {(currentWorkspace?.name || 'W').slice(0, 2).toUpperCase()}
             </span>
-            {!isRail && (
-              <ChevronsUpDown size={14} strokeWidth={1.5} className="text-[var(--text-muted)] flex-shrink-0" />
-            )}
+            <motion.span
+              animate={{ opacity: isRail ? 0 : 1, x: isRail ? -8 : 0 }}
+              transition={LABEL_TRANSITION}
+              className="flex-1 min-w-0 flex items-center justify-between gap-2 whitespace-nowrap"
+            >
+              <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                {currentWorkspace?.name || 'Workspace'}
+              </span>
+              <ChevronsUpDown
+                size={14}
+                strokeWidth={1.5}
+                className="text-[var(--text-muted)] flex-shrink-0"
+              />
+            </motion.span>
           </button>
 
           <AnimatePresence>
             {wsOpen && (
               <motion.div
-                initial={{ opacity: 0, y: 4, scale: 0.96 }}
+                initial={{ opacity: 0, y: 6, scale: 0.96 }}
                 animate={{
                   opacity: 1,
                   y: 0,
@@ -142,11 +146,11 @@ export function Sidebar({
                 }}
                 exit={{
                   opacity: 0,
-                  y: 2,
+                  y: 4,
                   scale: 0.96,
                   transition: { duration: DURATION.exit, ease: EASE_OUT_EXPO },
                 }}
-                className={`origin-top-left absolute top-12 z-40 rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-md)] p-1.5 ${
+                className={`origin-top-left absolute top-12 z-40 rounded-[11px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-md)] p-1.5 ${
                   isRail ? 'left-0 w-56' : 'left-0 right-0'
                 }`}
               >
@@ -189,25 +193,34 @@ export function Sidebar({
         {/* Search / Command trigger */}
         <button
           onClick={() => setCommandPaletteOpen(true)}
-          className={`h-8 mb-6 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-raised)]/60 hover:bg-[var(--bg-raised)] text-[var(--text-muted)] flex items-center transition-colors cursor-pointer ${
-            isRail ? 'justify-center px-0' : 'justify-between px-2.5'
-          }`}
+          className="h-8 mb-5 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-raised)]/55 hover:bg-[var(--bg-raised)] hover:border-[var(--hairline-strong)] text-[var(--text-muted)] flex items-center px-[15px] gap-2.5 transition-colors duration-200 cursor-pointer overflow-hidden"
           title="Search (⌘K)"
         >
-          <span className="flex items-center gap-2 text-[13px]">
-            <Search size={14} strokeWidth={1.5} />
-            {!isRail && <span>Search</span>}
-          </span>
-          {!isRail && <Kbd>⌘K</Kbd>}
+          <Search size={14} strokeWidth={1.5} className="flex-shrink-0" />
+          <motion.span
+            animate={{ opacity: isRail ? 0 : 1, x: isRail ? -6 : 0 }}
+            transition={LABEL_TRANSITION}
+            className="flex-1 flex items-center justify-between text-[13px] whitespace-nowrap"
+          >
+            <span>Search</span>
+            <Kbd>⌘K</Kbd>
+          </motion.span>
         </button>
 
-        {/* Main Navigation (36px row height, 4px gap) */}
+        {/* Main Navigation (fixed icon x-coordinate so icons glide smoothly without jumping) */}
         <nav className="flex-1 flex flex-col">
-          {!isRail && (
-            <span className="px-2.5 mb-2 text-[12px] font-medium text-[var(--text-muted)]">
-              Workspace
-            </span>
-          )}
+          <motion.span
+            animate={{
+              opacity: isRail ? 0 : 1,
+              height: isRail ? 0 : 18,
+              marginBottom: isRail ? 0 : 6,
+            }}
+            transition={LABEL_TRANSITION}
+            className="px-3 text-[11px] font-medium tracking-[0.02em] text-[var(--text-muted)] overflow-hidden whitespace-nowrap"
+          >
+            Workspace
+          </motion.span>
+
           <div className="space-y-1">
             {MAIN_ITEMS.map((item) => {
               const isActive = active === item.id
@@ -217,9 +230,7 @@ export function Sidebar({
                   key={item.id}
                   onClick={() => goTo(item.id)}
                   title={isRail ? item.label : undefined}
-                  className={`relative group w-full h-9 rounded-[8px] flex items-center cursor-pointer transition-colors duration-150 ${
-                    isRail ? 'justify-center px-0' : 'px-2.5 gap-2.5'
-                  } ${
+                  className={`relative group w-full h-9 rounded-[8px] flex items-center px-[15px] gap-3 cursor-pointer transition-colors duration-200 overflow-hidden ${
                     isActive
                       ? 'text-[var(--text-primary)] font-medium'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]/70'
@@ -234,35 +245,43 @@ export function Sidebar({
                   )}
                   <Icon
                     size={16}
-                    strokeWidth={1.5}
-                    className={`relative z-10 flex-shrink-0 ${
-                      isActive ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                    strokeWidth={1.6}
+                    className={`relative z-10 flex-shrink-0 transition-colors duration-200 ${
+                      isActive
+                        ? 'text-[var(--accent)]'
+                        : 'text-[var(--text-muted)] group-hover:text-[var(--text-primary)]'
                     }`}
                   />
-                  {!isRail && <span className="relative z-10 text-[14px] truncate">{item.label}</span>}
-                  {isRail && (
-                    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-[68px] z-50 px-2.5 py-1 rounded-[6px] bg-[var(--text-primary)] text-[var(--bg-canvas)] text-[12px] whitespace-nowrap shadow-[var(--shadow-md)]">
-                      {item.label}
-                    </span>
-                  )}
+                  <motion.span
+                    animate={{ opacity: isRail ? 0 : 1, x: isRail ? -6 : 0 }}
+                    transition={LABEL_TRANSITION}
+                    className="relative z-10 text-[13.5px] whitespace-nowrap"
+                  >
+                    {item.label}
+                  </motion.span>
                 </button>
               )
             })}
           </div>
 
-          <div className="mt-6">
-            {!isRail && (
-              <span className="block px-2.5 mb-2 text-[12px] font-medium text-[var(--text-muted)]">
-                System
-              </span>
-            )}
+          <div className="mt-5 pt-4 border-t border-[var(--hairline)]/70">
+            <motion.span
+              animate={{
+                opacity: isRail ? 0 : 1,
+                height: isRail ? 0 : 18,
+                marginBottom: isRail ? 0 : 6,
+              }}
+              transition={LABEL_TRANSITION}
+              className="block px-3 text-[11px] font-medium tracking-[0.02em] text-[var(--text-muted)] overflow-hidden whitespace-nowrap"
+            >
+              System
+            </motion.span>
+
             <div className="space-y-1">
               <button
                 onClick={() => goTo('settings')}
                 title={isRail ? 'Settings' : undefined}
-                className={`relative group w-full h-9 rounded-[8px] flex items-center cursor-pointer transition-colors duration-150 ${
-                  isRail ? 'justify-center px-0' : 'px-2.5 gap-2.5'
-                } ${
+                className={`relative group w-full h-9 rounded-[8px] flex items-center px-[15px] gap-3 cursor-pointer transition-colors duration-200 overflow-hidden ${
                   active === 'settings'
                     ? 'text-[var(--text-primary)] font-medium'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]/70'
@@ -277,65 +296,89 @@ export function Sidebar({
                 )}
                 <Settings
                   size={16}
-                  strokeWidth={1.5}
-                  className={`relative z-10 flex-shrink-0 ${
-                    active === 'settings' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                  strokeWidth={1.6}
+                  className={`relative z-10 flex-shrink-0 transition-colors duration-200 ${
+                    active === 'settings'
+                      ? 'text-[var(--accent)]'
+                      : 'text-[var(--text-muted)] group-hover:text-[var(--text-primary)]'
                   }`}
                 />
-                {!isRail && <span className="relative z-10 text-[14px]">Settings</span>}
+                <motion.span
+                  animate={{ opacity: isRail ? 0 : 1, x: isRail ? -6 : 0 }}
+                  transition={LABEL_TRANSITION}
+                  className="relative z-10 text-[13.5px] whitespace-nowrap"
+                >
+                  Settings
+                </motion.span>
               </button>
 
               <button
                 onClick={toggleDark}
-                title={isRail ? (isDark ? 'Ivory light' : 'Obsidian dark') : undefined}
-                className={`group w-full h-9 rounded-[8px] flex items-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]/70 transition-colors cursor-pointer ${
-                  isRail ? 'justify-center px-0' : 'px-2.5 gap-2.5'
-                }`}
+                title={isRail ? (isDark ? 'Light mode' : 'Dark mode') : undefined}
+                className="group w-full h-9 rounded-[8px] flex items-center px-[15px] gap-3 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]/70 transition-colors duration-200 cursor-pointer overflow-hidden"
               >
                 {isDark ? (
-                  <Sun size={16} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                  <Sun
+                    size={16}
+                    strokeWidth={1.6}
+                    className="flex-shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-colors duration-200"
+                  />
                 ) : (
-                  <Moon size={16} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                  <Moon
+                    size={16}
+                    strokeWidth={1.6}
+                    className="flex-shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-colors duration-200"
+                  />
                 )}
-                {!isRail && (
-                  <span className="text-[14px]">{isDark ? 'Light mode' : 'Dark mode'}</span>
-                )}
+                <motion.span
+                  animate={{ opacity: isRail ? 0 : 1, x: isRail ? -6 : 0 }}
+                  transition={LABEL_TRANSITION}
+                  className="text-[13.5px] whitespace-nowrap"
+                >
+                  {isDark ? 'Light mode' : 'Dark mode'}
+                </motion.span>
               </button>
             </div>
           </div>
         </nav>
 
         {/* Bottom User Profile */}
-        <div className="pt-4 mt-4 border-t border-[var(--hairline)]">
-          <div className={`flex items-center ${isRail ? 'justify-center' : 'justify-between gap-2'}`}>
+        <div className="pt-3.5 mt-4 border-t border-[var(--hairline)]">
+          <div className="flex items-center justify-between gap-2 px-[7px] overflow-hidden">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="w-8 h-8 rounded-full bg-[var(--bg-raised)] border border-[var(--hairline-strong)] flex items-center justify-center text-[11px] font-medium text-[var(--text-primary)] flex-shrink-0">
                 {currentUser?.initials || 'U'}
               </span>
-              {!isRail && (
-                <div className="min-w-0">
-                  <p className="text-[13px] font-medium text-[var(--text-primary)] truncate leading-tight">
-                    {currentUser?.name || 'Member'}
-                  </p>
-                  <p className="text-[11px] font-mono-tabular text-[var(--text-muted)] truncate leading-tight mt-0.5">
-                    {currentWorkspace?.role || 'USER'}
-                  </p>
-                </div>
-              )}
-            </div>
-            {!isRail && (
-              <button
-                onClick={signOut}
-                className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--negative)] hover:bg-[var(--negative-soft)] transition-colors cursor-pointer flex-shrink-0"
-                title="Sign out"
-                aria-label="Sign out"
+              <motion.div
+                animate={{ opacity: isRail ? 0 : 1, x: isRail ? -6 : 0 }}
+                transition={LABEL_TRANSITION}
+                className="min-w-0 whitespace-nowrap"
               >
-                <LogOut size={15} strokeWidth={1.5} />
-              </button>
-            )}
+                <p className="text-[13px] font-medium text-[var(--text-primary)] truncate max-w-[125px] leading-tight">
+                  {currentUser?.name || 'Member'}
+                </p>
+                <p className="text-[11px] font-mono-tabular text-[var(--text-muted)] truncate leading-tight mt-0.5">
+                  {currentWorkspace?.role || 'USER'}
+                </p>
+              </motion.div>
+            </div>
+            <motion.button
+              animate={{
+                opacity: isRail ? 0 : 1,
+                scale: isRail ? 0.85 : 1,
+                pointerEvents: isRail ? 'none' : 'auto',
+              }}
+              transition={LABEL_TRANSITION}
+              onClick={signOut}
+              className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--negative)] hover:bg-[var(--negative-soft)] transition-colors duration-200 cursor-pointer flex-shrink-0"
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <LogOut size={15} strokeWidth={1.5} />
+            </motion.button>
           </div>
         </div>
-      </aside>
+      </motion.aside>
     )
   }
 
@@ -348,17 +391,16 @@ export function Sidebar({
           <div className="fixed inset-0 z-40 lg:hidden flex">
             <motion.div
               initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: DURATION.fast }}
-              className="absolute inset-0 bg-black/50"
+              animate={{ opacity: 1, transition: { duration: 0.24, ease: EASE_OUT_EXPO } }}
+              exit={{ opacity: 0, transition: { duration: 0.18, ease: EASE_OUT_EXPO } }}
+              className="absolute inset-0 bg-black/55 backdrop-blur-[3px]"
               onClick={onMobileClose}
             />
             <motion.div
               initial={{ x: '-100%' }}
-              animate={{ x: 0, transition: { duration: DURATION.panel, ease: EASE_DRAWER } }}
-              exit={{ x: '-100%', transition: { duration: DURATION.panelExit, ease: EASE_DRAWER } }}
-              className="relative z-10 h-full"
+              animate={{ x: 0, transition: DRAWER_SPRING }}
+              exit={{ x: '-100%', transition: { duration: 0.22, ease: EASE_OUT_EXPO } }}
+              className="relative z-10 h-full shadow-[0_24px_64px_rgba(0,0,0,0.5)]"
             >
               {sidebarContent(true)}
             </motion.div>
