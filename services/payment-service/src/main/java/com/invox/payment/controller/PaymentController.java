@@ -39,7 +39,7 @@ public class PaymentController {
 
     private final PaymentService paymentService;
 
-    @GetMapping
+    @GetMapping({"", "/"})
     @PreAuthorize("hasAuthority('payments:read')")
     public ResponseEntity<Page<PaymentResponse>> getPayments(
             @RequestParam(required = false) UUID invoiceId,
@@ -64,7 +64,7 @@ public class PaymentController {
         return ResponseEntity.ok(paymentService.getPaymentById(id));
     }
 
-    @PostMapping
+    @PostMapping({"", "/"})
     @PreAuthorize("hasAuthority('payments:record')")
     public ResponseEntity<PaymentResponse> recordPayment(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
