@@ -40,9 +40,9 @@ export function AuthCallback() {
         try {
           const bodyParams: Record<string, string> = {
             grant_type: 'authorization_code',
-            client_id: asgardeoConfig.clientID,
+            client_id: asgardeoConfig.clientId,
             code: code,
-            redirect_uri: asgardeoConfig.signInRedirectURL,
+            redirect_uri: asgardeoConfig.afterSignInUrl,
           }
           if (verifier) {
             bodyParams['code_verifier'] = verifier

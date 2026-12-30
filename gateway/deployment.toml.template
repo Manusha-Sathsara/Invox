@@ -1,0 +1,45 @@
+# Invox — Hardened WSO2 API Manager 4.7.0 configuration fragment
+# Merge these sections into <APIM_HOME>/repository/conf/deployment.toml
+# (For local install: D:\dev\wso2am-4.7.0\repository\conf\deployment.toml)
+# See docs/setup-asgardeo-and-apim.md for step-by-step instructions.
+
+# ----------------------------------------------------------------------------
+# 1. Backend Identity Assertion (X-JWT-Assertion)
+# CRITICAL: encoding MUST be "base64url" (WSO2 APIM defaults to "base64",
+# which fails strict RFC 7515 parsing in Nimbus JOSE / invox-common-security).
+# ----------------------------------------------------------------------------
+[apim.jwt]
+enable = true
+encoding = "base64url"
+generator_impl = "org.wso2.carbon.apimgt.keymgt.token.JWTGenerator"
+claim_dialect = "http://wso2.org/claims"
+header = "X-JWT-Assertion"
+signing_algorithm = "SHA256withRSA"
+enable_user_claims = true
+
+# Optional: validate Asgardeo JWTs directly via JWKS at the Gateway.
+# (Also configure Asgardeo as an Out-of-Band Key Manager in Admin Portal.)
+[[apim.jwt.issuer]]
+name = "https://api.asgardeo.io/t/invox/oauth2/token"
+[apim.jwt.issuer.jwks]
+url = "https://api.asgardeo.io/t/invox/oauth2/jwks"
+
+# ----------------------------------------------------------------------------
+# 2. Strict CORS — NEVER leave allow_origins = "*" in staging or production.
+# Replace http://localhost:5173 with your exact Azure Static Web Apps origin
+# (e.g., ["https://invox-web.azurestaticapps.net"]) in production.
+# Custom Invox headers MUST be listed here so browser preflight passes.
+# ----------------------------------------------------------------------------
+[apim.cors]
+enable = true
+allow_origins = ["http://localhost:5173"]
+allow_methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+allow_headers = [
+  "Authorization",
+  "Content-Type",
+  "X-Workspace-Token",
+  "Idempotency-Key",
+  "X-Correlation-Id",
+  "If-None-Match"
+]
+allow_credentials = false

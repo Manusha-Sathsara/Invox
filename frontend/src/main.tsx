@@ -9,14 +9,10 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AsgardeoProvider
       baseUrl={asgardeoConfig.baseUrl}
-      clientId={asgardeoConfig.clientID}
-      afterSignInUrl={asgardeoConfig.signInRedirectURL}
-      afterSignOutUrl={asgardeoConfig.signOutRedirectURL}
+      clientId={asgardeoConfig.clientId}
+      afterSignInUrl={asgardeoConfig.afterSignInUrl}
+      afterSignOutUrl={asgardeoConfig.afterSignOutUrl}
       scope={asgardeoConfig.scope}
-      {...({
-        signInRedirectURL: asgardeoConfig.signInRedirectURL,
-        signOutRedirectURL: asgardeoConfig.signOutRedirectURL,
-      } as any)}
     >
       <App />
     </AsgardeoProvider>
