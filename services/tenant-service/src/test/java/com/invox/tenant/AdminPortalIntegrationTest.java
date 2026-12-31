@@ -404,6 +404,56 @@ class AdminPortalIntegrationTest {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    void platformOperatorCannotCreateJoinOrAccessCustomerWorkspaces() throws Exception {
+        String ownerJwt = apimJwt("owner-iso", "owner-iso@acme.test", List.of(), "openid profile email");
+        String operatorJwt = apimJwt("ops-iso", "ops-iso@invox.io", List.of("InvoxSuperAdmin"), "openid profile email");
+
+        UUID tenantId = createWorkspace(ownerJwt, "Delta Studio", "delta-studio");
+        // Even if a legacy membership row or pending invite exists for the operator, operator isolation holds
+        addMembership(tenantId, "ops-iso", "ops-iso@invox.io", WorkspaceRole.ADMIN, MembershipStatus.ACTIVE);
+        Invitation invite = saveInvite(tenantId, "ops-iso@invox.io", Instant.now().plusSeconds(3600));
+
+        // 1. Operator cannot create a customer workspace
+        mockMvc.perform(post("/api/v1/tenants")
+                        .header("X-JWT-Assertion", operatorJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("name", "Ops Private", "slug", "ops-private"))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("PLATFORM_OPERATOR_RESTRICTED"));
+
+        // 2. Operator cannot mint a workspace context token
+        mockMvc.perform(post("/api/v1/tenants/delta-studio/context-token")
+                        .header("X-JWT-Assertion", operatorJwt))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("PLATFORM_OPERATOR_RESTRICTED"));
+
+        // 3. Operator cannot accept a workspace invitation
+        mockMvc.perform(post("/api/v1/tenants/invitations/accept")
+                        .header("X-JWT-Assertion", operatorJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("invitationId", invite.getId().toString()))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("PLATFORM_OPERATOR_RESTRICTED"));
+
+        // 4. Operator sees empty workspace and pending-invitation lists
+        mockMvc.perform(get("/api/v1/tenants/my-workspaces")
+                        .header("X-JWT-Assertion", operatorJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        mockMvc.perform(get("/api/v1/tenants/invitations/me")
+                        .header("X-JWT-Assertion", operatorJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        // 5. Operator can still cleanly decline an accidental invite
+        mockMvc.perform(post("/api/v1/tenants/invitations/{id}/decline", invite.getId())
+                        .header("X-JWT-Assertion", operatorJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DECLINED"));
+    }
+
     private UUID createWorkspace(String apimJwt, String name, String slug) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/tenants")
                         .header("X-JWT-Assertion", apimJwt)

@@ -53,6 +53,7 @@ import java.util.stream.Collectors;
 public class TenantService {
 
     public static final String ERROR_CODE_TENANT_SUSPENDED = "TENANT_SUSPENDED";
+    public static final String ERROR_CODE_PLATFORM_OPERATOR_RESTRICTED = "PLATFORM_OPERATOR_RESTRICTED";
     private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9-]{3,64}$");
     private static final Set<String> RESERVED_SLUGS = Set.of(
             "me", "current", "invitations", "my-workspaces", "check-slug", "admin", "api", "system", "well-known"
@@ -77,6 +78,13 @@ public class TenantService {
 
     @Transactional
     public WorkspaceResponse createWorkspace(InvoxPrincipal principal, CreateWorkspaceRequest request) {
+        if (principal.superAdminEligible()) {
+            throw new TenantApiException(
+                    HttpStatus.FORBIDDEN,
+                    "Platform operator accounts cannot create customer workspaces. Sign in with a customer account instead.",
+                    ERROR_CODE_PLATFORM_OPERATOR_RESTRICTED
+            );
+        }
         String email = requireEmail(principal);
         String slug = normalizeSlug(request.slug());
         if (!SLUG_PATTERN.matcher(slug).matches()) {
@@ -131,6 +139,9 @@ public class TenantService {
 
     @Transactional(readOnly = true)
     public List<MyWorkspaceResponse> listMyWorkspaces(InvoxPrincipal principal) {
+        if (principal.superAdminEligible()) {
+            return List.of();
+        }
         List<Membership> memberships = membershipRepository.findActiveMembershipsForUser(principal.sub());
         if (memberships.isEmpty()) {
             return List.of();
@@ -183,6 +194,13 @@ public class TenantService {
 
     @Transactional(readOnly = true)
     public ContextTokenResponse issueContextToken(InvoxPrincipal principal, String rawSlug) {
+        if (principal.superAdminEligible()) {
+            throw new TenantApiException(
+                    HttpStatus.FORBIDDEN,
+                    "Platform operator accounts cannot access customer workspaces. Sign in with a customer account instead.",
+                    ERROR_CODE_PLATFORM_OPERATOR_RESTRICTED
+            );
+        }
         String slug = normalizeSlug(rawSlug);
         Tenant tenant = tenantRepository.findBySlug(slug)
                 .filter(t -> t.getStatus() != TenantStatus.DELETED)
