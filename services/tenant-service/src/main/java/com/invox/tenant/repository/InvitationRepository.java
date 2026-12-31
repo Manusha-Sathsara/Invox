@@ -35,4 +35,13 @@ public interface InvitationRepository extends JpaRepository<Invitation, UUID>, J
             ORDER BY i.createdAt DESC
             """)
     List<Invitation> findPendingForEmail(@Param("email") String email, @Param("now") Instant now);
+
+    @Query("""
+            SELECT COUNT(i) FROM Invitation i
+            JOIN Tenant t ON t.id = i.tenantId
+            WHERE i.status = com.invox.tenant.entity.InvitationStatus.INVITED
+              AND i.expiresAt > :now
+              AND t.status = com.invox.tenant.entity.TenantStatus.ACTIVE
+            """)
+    long countActivePendingInvitations(@Param("now") Instant now);
 }

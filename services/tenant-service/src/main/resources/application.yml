@@ -59,6 +59,14 @@ invox:
       expected-audience: ${APIM_ASSERTION_AUDIENCE:}
     workspace-token:
       issuer: ${WORKSPACE_TOKEN_ISSUER:invox-tenant-service}
+    super-admin:
+      required-role: ${INVOX_SUPER_ADMIN_ROLE:InvoxSuperAdmin}
+      read-scope: ${INVOX_SUPER_ADMIN_READ_SCOPE:invox:admin:read}
+      manage-scope: ${INVOX_SUPER_ADMIN_MANAGE_SCOPE:invox:admin:manage}
+      require-scopes-with-role: ${INVOX_SUPER_ADMIN_REQUIRE_SCOPES:true}
+      allow-email-bootstrap: ${INVOX_SUPER_ADMIN_ALLOW_EMAIL_BOOTSTRAP:false}
+      require-email-verified-for-bootstrap: ${INVOX_SUPER_ADMIN_REQUIRE_EMAIL_VERIFIED:true}
+      bootstrap-emails: ${INVOX_SUPER_ADMIN_EMAILS:}
     permit-all-paths:
       - /actuator/health/**
       - /actuator/info
@@ -66,12 +74,14 @@ invox:
     identity-only-paths:
       - /api/v1/tenants
       - /api/v1/tenants/
+      - /api/v1/tenants/me
       - /api/v1/tenants/my-workspaces
       - /api/v1/tenants/check-slug/**
       - /api/v1/tenants/*/context-token
       - /api/v1/tenants/invitations/me
       - /api/v1/tenants/invitations/accept
       - /api/v1/tenants/invitations/*/decline
+      - /api/v1/admin/**
 
 springdoc:
   api-docs:

@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,4 +32,37 @@ public interface MembershipRepository extends JpaRepository<Membership, UUID>, J
             ORDER BY t.createdAt ASC
             """)
     List<Membership> findActiveMembershipsForUser(@Param("userSub") String userSub);
+
+    @Query("""
+            SELECT m.tenantId, COUNT(m) FROM Membership m
+            WHERE m.tenantId IN :tenantIds
+              AND m.status = com.invox.tenant.entity.MembershipStatus.ACTIVE
+            GROUP BY m.tenantId
+            """)
+    List<Object[]> countActiveMembershipsByTenantIds(@Param("tenantIds") Collection<UUID> tenantIds);
+
+    @Query("""
+            SELECT m.tenantId, m.email FROM Membership m
+            WHERE m.tenantId IN :tenantIds
+              AND m.status = com.invox.tenant.entity.MembershipStatus.ACTIVE
+              AND m.role = com.invox.security.WorkspaceRole.OWNER
+            ORDER BY m.createdAt ASC
+            """)
+    List<Object[]> findActiveOwnerEmailsByTenantIds(@Param("tenantIds") Collection<UUID> tenantIds);
+
+    @Query("""
+            SELECT COUNT(m) FROM Membership m
+            JOIN Tenant t ON t.id = m.tenantId
+            WHERE m.status = com.invox.tenant.entity.MembershipStatus.ACTIVE
+              AND t.status <> com.invox.tenant.entity.TenantStatus.DELETED
+            """)
+    long countActiveMembershipsInNonDeletedTenants();
+
+    @Query("""
+            SELECT COUNT(DISTINCT m.userSub) FROM Membership m
+            JOIN Tenant t ON t.id = m.tenantId
+            WHERE m.status = com.invox.tenant.entity.MembershipStatus.ACTIVE
+              AND t.status <> com.invox.tenant.entity.TenantStatus.DELETED
+            """)
+    long countDistinctActiveUsersInNonDeletedTenants();
 }
