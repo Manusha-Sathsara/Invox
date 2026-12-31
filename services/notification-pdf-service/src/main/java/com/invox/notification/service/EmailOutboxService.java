@@ -13,6 +13,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.HtmlUtils;
 
+import java.math.BigDecimal;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.UUID;
@@ -73,30 +76,69 @@ public class EmailOutboxService {
             String currency,
             InvoiceIssuedEmailRequest request
     ) {
-        StringBuilder html = new StringBuilder();
-        html.append("<div style=\"font-family:sans-serif;max-width:560px;margin:auto;padding:24px;background:#faf8f4;color:#1c1917;\">")
-                .append("<h2 style=\"margin:0 0 8px 0;\">Invoice ").append(HtmlUtils.htmlEscape(invoiceNumber)).append("</h2>")
-                .append("<p>Hello ").append(HtmlUtils.htmlEscape(customerName)).append(",</p>")
-                .append("<p>").append(HtmlUtils.htmlEscape(workspaceName))
-                .append(" has issued invoice <strong>").append(HtmlUtils.htmlEscape(invoiceNumber)).append("</strong>.");
+        String escapedWorkspace = HtmlUtils.htmlEscape(workspaceName);
+        String escapedInvoice = HtmlUtils.htmlEscape(invoiceNumber);
+        String escapedCustomer = HtmlUtils.htmlEscape(customerName);
+        String escapedAmount = request.totalAmount() != null
+                ? HtmlUtils.htmlEscape(currency + " " + formatMoney(request.totalAmount()))
+                : "—";
+        String escapedDue = request.dueDate() != null
+                ? HtmlUtils.htmlEscape(DateTimeFormatter.ISO_LOCAL_DATE.format(request.dueDate()))
+                : "Upon receipt";
 
-        if (request.totalAmount() != null) {
-            String amountText = currency + " " + request.totalAmount().toPlainString();
-            html.append(" Amount due: <strong>").append(HtmlUtils.htmlEscape(amountText)).append("</strong>.");
-        }
-        if (request.dueDate() != null) {
-            html.append(" Due date: <strong>")
-                    .append(HtmlUtils.htmlEscape(DateTimeFormatter.ISO_LOCAL_DATE.format(request.dueDate())))
-                    .append("</strong>.");
-        }
-        html.append("</p>");
+        StringBuilder html = new StringBuilder();
+        html.append("<!DOCTYPE html>")
+                .append("<html lang=\"en\"><head><meta charset=\"UTF-8\"/>")
+                .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\"/>")
+                .append("<title>Invoice ").append(escapedInvoice).append("</title></head>")
+                .append("<body style=\"margin:0;padding:0;background-color:#F7F5F0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#141413;-webkit-font-smoothing:antialiased;\">")
+                .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color:#F7F5F0;padding:36px 16px;\">")
+                .append("<tr><td align=\"center\">")
+                .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"max-width:580px;background-color:#FFFFFF;border:1px solid #E6E1D7;border-radius:18px;overflow:hidden;box-shadow:0 16px 40px rgba(20,20,19,0.06);\">")
+                // Obsidian Brand Header
+                .append("<tr><td style=\"background-color:#0B0B0E;padding:26px 32px;border-bottom:2px solid #FF6B00;\">")
+                .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>")
+                .append("<td style=\"font-size:22px;font-weight:700;letter-spacing:-0.03em;color:#F5F4F0;\">Invox<span style=\"color:#FF6B00;\">.</span></td>")
+                .append("<td align=\"right\"><span style=\"display:inline-block;padding:4px 10px;border-radius:999px;background-color:rgba(255,107,0,0.16);border:1px solid rgba(255,107,0,0.38);color:#FFB06B;font-size:10px;font-weight:600;letter-spacing:0.12em;\">INVOICE ISSUED</span></td>")
+                .append("</tr></table></td></tr>")
+                // Body Copy
+                .append("<tr><td style=\"padding:34px 32px 28px 32px;\">")
+                .append("<p style=\"margin:0 0 6px 0;font-size:12px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#C84E06;\">").append(escapedWorkspace).append("</p>")
+                .append("<h1 style=\"margin:0 0 14px 0;font-size:24px;line-height:1.25;font-weight:600;letter-spacing:-0.025em;color:#141413;\">Invoice ").append(escapedInvoice).append("</h1>")
+                .append("<p style=\"margin:0 0 24px 0;font-size:15px;line-height:1.6;color:#4A4843;\">Hello ").append(escapedCustomer)
+                .append(", a new invoice has been issued by <strong style=\"color:#141413;\">").append(escapedWorkspace).append("</strong>. Review the billing summary below.</p>")
+                // Ledger Summary Card
+                .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color:#0B0B0E;border-radius:14px;overflow:hidden;margin-bottom:24px;\">")
+                .append("<tr><td style=\"padding:22px 24px;\">")
+                .append("<div style=\"font-size:11px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#A19D96;margin-bottom:6px;\">Amount Due</div>")
+                .append("<div style=\"font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:28px;font-weight:600;letter-spacing:-0.02em;color:#F5F4F0;margin-bottom:16px;\">").append(escapedAmount).append("</div>")
+                .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-top:1px solid rgba(255,255,255,0.12);padding-top:14px;\"><tr>")
+                .append("<td style=\"font-size:12px;color:#A19D96;\">Invoice Number<br/><span style=\"font-family:'SFMono-Regular',Consolas,monospace;font-size:13px;color:#F5F4F0;font-weight:500;\">").append(escapedInvoice).append("</span></td>")
+                .append("<td align=\"right\" style=\"font-size:12px;color:#A19D96;\">Due Date<br/><span style=\"font-family:'SFMono-Regular',Consolas,monospace;font-size:13px;color:#FFB06B;font-weight:500;\">").append(escapedDue).append("</span></td>")
+                .append("</tr></table>")
+                .append("</td></tr></table>");
+
         if (hasText(request.notes())) {
-            html.append("<p style=\"color:#78716c;font-size:13px;\">")
-                    .append(HtmlUtils.htmlEscape(request.notes().trim()))
-                    .append("</p>");
+            html.append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color:#FBF9F5;border:1px solid #EAE5DC;border-left:3px solid #FF6B00;border-radius:8px;margin-bottom:22px;\">")
+                    .append("<tr><td style=\"padding:14px 18px;\">")
+                    .append("<div style=\"font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#78746D;margin-bottom:4px;\">Notes &amp; Payment Instructions</div>")
+                    .append("<div style=\"font-size:13px;line-height:1.55;color:#4A4843;\">").append(HtmlUtils.htmlEscape(request.notes().trim())).append("</div>")
+                    .append("</td></tr></table>");
         }
-        html.append("</div>");
+
+        html.append("<p style=\"margin:0;font-size:13px;line-height:1.55;color:#78746D;\">If you have any questions regarding this invoice, reply directly to <strong style=\"color:#3A3834;\">").append(escapedWorkspace).append("</strong>.</p>")
+                .append("</td></tr>")
+                // Footer
+                .append("<tr><td style=\"padding:18px 32px;background-color:#FAF8F3;border-top:1px solid #EDE9E0;font-size:12px;color:#8A857D;\">")
+                .append("Sent via Invox on behalf of ").append(escapedWorkspace).append(" &middot; B2B Invoicing Platform")
+                .append("</td></tr>")
+                .append("</table></td></tr></table></body></html>");
         return html.toString();
+    }
+
+    private static String formatMoney(BigDecimal amount) {
+        DecimalFormat df = new DecimalFormat("#,##0.00", DecimalFormatSymbols.getInstance(Locale.US));
+        return df.format(amount);
     }
 
     private static String sanitizeHeaderValue(String raw) {
