@@ -1,4 +1,4 @@
-# Idempotently import, deploy, publish, and subscribe all 7 Invox OpenAPI specs
+# Idempotently import, deploy, publish, and subscribe all 8 Invox OpenAPI specs
 # in WSO2 API Manager 4.7.0 using the official Publisher v4 & DevPortal v3 REST APIs.
 # Zero hardcoded credentials: pass -Username/-Password or set WSO2_ADMIN_USER/WSO2_ADMIN_PASSWORD.
 param(
@@ -10,6 +10,7 @@ param(
     [string]$GatewayVhost = "localhost",
     [string]$GatewayEnv = "Default",
     [string]$SubscriptionPolicy = "Unlimited",
+    [switch]$UpdateOpenApi,
     [switch]$AllowSelfSigned
 )
 
@@ -108,9 +109,10 @@ try {
 
 $authHeader = @("-H", "Authorization: Bearer $accessToken")
 
-# 2. Define the 7 canonical Invox Gateway APIs
+# 2. Define the 8 canonical Invox Gateway APIs
 $apiSpecs = @(
     @{ Name = "InvoxTenantAPI";       File = "tenant-api.yaml";       Context = "/api/v1/tenants";       Backend = "http://localhost:8081/api/v1/tenants" },
+    @{ Name = "InvoxAdminAPI";        File = "admin-api.yaml";        Context = "/api/v1/admin";         Backend = "http://localhost:8081/api/v1/admin" },
     @{ Name = "InvoxCustomerAPI";     File = "customer-api.yaml";     Context = "/api/v1/customers";     Backend = "http://localhost:8082/api/v1/customers" },
     @{ Name = "InvoxProductAPI";      File = "product-api.yaml";      Context = "/api/v1/products";      Backend = "http://localhost:8083/api/v1/products" },
     @{ Name = "InvoxInvoiceAPI";      File = "invoice-api.yaml";      Context = "/api/v1/invoices";      Backend = "http://localhost:8084/api/v1/invoices" },
@@ -189,6 +191,29 @@ foreach ($spec in $apiSpecs) {
         }
     }
 
+    $needsRedeploy = $false
+    if ($apiId -and $UpdateOpenApi) {
+        $yamlPath = Join-Path $ApisDir $spec.File
+        if (-not (Test-Path $yamlPath)) {
+            throw "OpenAPI file not found: $yamlPath"
+        }
+        $tmpOut = [System.IO.Path]::GetTempFileName()
+        try {
+            $updStatus = & $curl -sS @curlTls -X PUT -o $tmpOut -w "%{http_code}" `
+                -H "Authorization: Bearer $accessToken" `
+                -F "file=@$yamlPath" `
+                "$base/api/am/publisher/v4/apis/$apiId/swagger"
+            $updRaw = Get-Content -Path $tmpOut -Raw
+            if ([int]$updStatus.Trim() -lt 200 -or [int]$updStatus.Trim() -ge 300) {
+                throw "Failed updating OpenAPI for $($spec.Name) (HTTP $updStatus): $updRaw"
+            }
+            $action = "UPDATED"
+            $needsRedeploy = $true
+        } finally {
+            if (Test-Path $tmpOut) { Remove-Item $tmpOut -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
     # Inspect current API details to ensure default version, deployment, and PUBLISHED state
     $detailResp = Invoke-CurlJson -Method "GET" -Url "$base/api/am/publisher/v4/apis/$apiId" -ExtraArgs $authHeader
     $detail = $detailResp.Json
@@ -205,7 +230,7 @@ foreach ($spec in $apiSpecs) {
         }
     }
 
-    if (-not $hasDeployedRev) {
+    if (-not $hasDeployedRev -or $needsRedeploy) {
         $newRevResp = Invoke-CurlJson -Method "POST" -Url "$base/api/am/publisher/v4/apis/$apiId/revisions" `
             -ExtraArgs $authHeader -BodyJson '{"description":"Initial Invox gateway revision"}'
         if ($newRevResp.Status -ne 201) {
@@ -249,7 +274,7 @@ foreach ($spec in $apiSpecs) {
     Write-Host ("  [{0,-7}] {1,-22} {2,-22} defaultVer={3,-5} state={4}" -f $action, $detail.name, $detail.context, $detail.isDefaultVersion, $detail.lifeCycleStatus) -ForegroundColor Green
 }
 
-# 4. Subscribe DevPortal Application to all 7 Invox APIs
+# 4. Subscribe DevPortal Application to all 8 Invox APIs
 Write-Host "`n=== Subscribing DevPortal Application '$ApplicationName' ===" -ForegroundColor Cyan
 $appResp = Invoke-CurlJson -Method "GET" -Url "$base/api/am/devportal/v3/applications?query=$([Uri]::EscapeDataString($ApplicationName))" -ExtraArgs $authHeader
 $app = $appResp.Json.list | Where-Object { $_.name -eq $ApplicationName } | Select-Object -First 1
@@ -289,4 +314,4 @@ foreach ($k in $keysResp.Json.list) {
     Write-Host ("  KeyManager={0,-16} KeyType={1,-10} ConsumerKey={2}" -f $k.keyManager, $k.keyType, $k.consumerKey) -ForegroundColor Cyan
 }
 
-Write-Host "`nAll 7 Invox APIs are deployed, published, and subscribed cleanly." -ForegroundColor Green
+Write-Host "`nAll 8 Invox APIs are deployed, published, and subscribed cleanly." -ForegroundColor Green

@@ -29,6 +29,10 @@ paths:
     post:
       summary: Create workspace (identity-only)
       responses: { "201": { description: Created } }
+  /me:
+    get:
+      summary: Authenticated user identity profile and platform admin eligibility/active flags (identity-only)
+      responses: { "200": { description: OK } }
   /my-workspaces:
     get:
       summary: List active workspaces for current user (identity-only)
