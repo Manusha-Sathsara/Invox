@@ -2,6 +2,8 @@ package com.invox.tenant.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -54,6 +56,10 @@ public class AuditLog {
     @Column(name = "correlation_id", updatable = false, length = 64)
     private String correlationId;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "visibility", nullable = false, updatable = false, length = 24)
+    private AuditVisibility visibility = AuditVisibility.WORKSPACE;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -71,6 +77,21 @@ public class AuditLog {
             String afterJson,
             String correlationId
     ) {
+        this(tenantId, actorSub, actorEmail, action, targetType, targetId, beforeJson, afterJson, correlationId, AuditVisibility.WORKSPACE);
+    }
+
+    public AuditLog(
+            UUID tenantId,
+            String actorSub,
+            String actorEmail,
+            String action,
+            String targetType,
+            String targetId,
+            String beforeJson,
+            String afterJson,
+            String correlationId,
+            AuditVisibility visibility
+    ) {
         this.tenantId = tenantId;
         this.actorSub = actorSub;
         this.actorEmail = actorEmail;
@@ -80,6 +101,7 @@ public class AuditLog {
         this.beforeJson = beforeJson;
         this.afterJson = afterJson;
         this.correlationId = correlationId;
+        this.visibility = visibility != null ? visibility : AuditVisibility.WORKSPACE;
     }
 
     @PrePersist
@@ -127,6 +149,10 @@ public class AuditLog {
 
     public String getCorrelationId() {
         return correlationId;
+    }
+
+    public AuditVisibility getVisibility() {
+        return visibility;
     }
 
     public Instant getCreatedAt() {

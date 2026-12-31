@@ -3,8 +3,10 @@ package com.invox.tenant.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.invox.security.CorrelationIdFilter;
+import com.invox.tenant.dto.AdminAuditLogResponse;
 import com.invox.tenant.dto.AuditLogResponse;
 import com.invox.tenant.entity.AuditLog;
+import com.invox.tenant.entity.AuditVisibility;
 import com.invox.tenant.repository.AuditLogRepository;
 import jakarta.persistence.criteria.Predicate;
 import org.slf4j.MDC;
@@ -17,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -40,6 +43,20 @@ public class AuditLogService {
             Object beforeState,
             Object afterState
     ) {
+        record(tenantId, actorSub, actorEmail, action, targetType, targetId, beforeState, afterState, AuditVisibility.WORKSPACE);
+    }
+
+    public void record(
+            UUID tenantId,
+            String actorSub,
+            String actorEmail,
+            String action,
+            String targetType,
+            String targetId,
+            Object beforeState,
+            Object afterState,
+            AuditVisibility visibility
+    ) {
         String correlationId = MDC.get(CorrelationIdFilter.MDC_KEY);
         AuditLog entry = new AuditLog(
                 tenantId,
@@ -50,7 +67,8 @@ public class AuditLogService {
                 targetId,
                 toJson(beforeState),
                 toJson(afterState),
-                correlationId
+                correlationId,
+                visibility
         );
         auditLogRepository.save(entry);
     }
@@ -70,6 +88,8 @@ public class AuditLogService {
         Specification<AuditLog> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("tenantId"), tenantId));
+            // Internal PLATFORM_ONLY notes must never leak into workspace audit views.
+            predicates.add(cb.equal(root.get("visibility"), AuditVisibility.WORKSPACE));
             if (hasText(action)) {
                 predicates.add(cb.equal(root.get("action"), action.trim()));
             }
@@ -85,6 +105,38 @@ public class AuditLogService {
             return cb.and(predicates.toArray(Predicate[]::new));
         };
         return auditLogRepository.findAll(spec, pageable).map(AuditLogResponse::from);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<AdminAuditLogResponse> findForPlatform(
+            UUID tenantId,
+            String action,
+            String actor,
+            AuditVisibility visibility,
+            Pageable pageable
+    ) {
+        Specification<AuditLog> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (tenantId != null) {
+                predicates.add(cb.equal(root.get("tenantId"), tenantId));
+            }
+            if (hasText(action)) {
+                predicates.add(cb.equal(root.get("action"), action.trim()));
+            }
+            if (hasText(actor)) {
+                String trimmed = actor.trim();
+                String pattern = "%" + trimmed.toLowerCase(Locale.ROOT) + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(cb.coalesce(root.get("actorEmail"), "")), pattern),
+                        cb.equal(root.get("actorSub"), trimmed)
+                ));
+            }
+            if (visibility != null) {
+                predicates.add(cb.equal(root.get("visibility"), visibility));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+        return auditLogRepository.findAll(spec, pageable).map(AdminAuditLogResponse::from);
     }
 
     private String toJson(Object value) {

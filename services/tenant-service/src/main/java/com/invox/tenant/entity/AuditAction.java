@@ -17,6 +17,8 @@ public final class AuditAction {
     public static final String INVITE_REVOKED = "INVITE_REVOKED";
     public static final String INVITE_ACCEPTED = "INVITE_ACCEPTED";
     public static final String INVITE_DECLINED = "INVITE_DECLINED";
+    public static final String TENANT_SUSPENDED = "TENANT_SUSPENDED";
+    public static final String TENANT_REACTIVATED = "TENANT_REACTIVATED";
 
     private AuditAction() {
     }
