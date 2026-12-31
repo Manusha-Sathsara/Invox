@@ -6,6 +6,7 @@ import { LoginPage } from './components/LoginPage'
 import { RegisterPage } from './components/RegisterPage'
 import { AuthCallback } from './components/AuthCallback'
 import { InvitePage } from './components/InvitePage'
+import { AdminPortalPage } from './components/AdminPortalPage'
 import { NotFoundPage } from './components/NotFoundPage'
 import { AppLayout } from './layouts/AppLayout'
 import { Dashboard } from './components/Dashboard'
@@ -65,6 +66,7 @@ export const router = createBrowserRouter([
       { path: 'invitations/accept', Component: InvitePage },
       { path: 'callback', Component: AuthCallback },
       { path: 'auth/callback', Component: AuthCallback },
+      { path: 'admin', Component: AdminPortalPage },
       { path: '404', Component: NotFoundPage },
       {
         path: ':tenant',

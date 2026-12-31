@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Outlet, useLocation, useNavigate, useParams } from 'react-router'
 import { AnimatePresence, motion } from 'motion/react'
-import { Building2, LogOut, Mail, Plus, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Building2, LogOut, Mail, Plus, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '../context/AppContext'
 import { tenantApi } from '../services/invoxApi'
@@ -40,6 +40,8 @@ export function AppLayout() {
     gatewayOffline,
     currentWorkspace,
     pendingInvites,
+    suspendedWorkspaceNotice,
+    clearSuspendedWorkspaceNotice,
     selectWorkspace,
     refreshWorkspaces,
     refreshPendingInvites,
@@ -255,6 +257,18 @@ export function AppLayout() {
         />
 
         <TopBar section={section} onMobileMenuOpen={() => setMobileOpen(true)} />
+
+        {suspendedWorkspaceNotice && (
+          <div className="relative z-10 border-b border-[var(--negative)]/30 bg-[var(--negative-soft)] backdrop-blur-md px-4 lg:px-8 py-2.5 flex items-center justify-between gap-3 text-[12.5px]">
+            <span className="inline-flex items-center gap-2 text-[var(--text-primary)]">
+              <AlertTriangle size={14} strokeWidth={1.7} className="text-[var(--negative)] flex-shrink-0" />
+              {suspendedWorkspaceNotice}
+            </span>
+            <Button size="sm" variant="ghost" onClick={clearSuspendedWorkspaceNotice}>
+              Dismiss
+            </Button>
+          </div>
+        )}
 
         {pendingInvites.length > 0 && (
           <div className="relative z-10 border-b border-[var(--hairline)] bg-[var(--accent-soft)] backdrop-blur-md px-4 lg:px-8 py-2 flex items-center justify-between gap-3 text-[12px]">
