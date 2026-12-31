@@ -31,6 +31,7 @@ interface AppContextValue {
   identityChecked: boolean
   superAdminEligible: boolean
   superAdminActive: boolean
+  isCurrentWorkspaceSuspended: boolean
   suspendedWorkspaceNotice: string | null
   clearSuspendedWorkspaceNotice: () => void
   currentUser: AppUser | null
@@ -171,6 +172,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [currentWorkspace, setCurrentWorkspace] = useState<WorkspaceSummary | null>(null)
   const [pendingInvites, setPendingInvites] = useState<InvitationResponse[]>([])
   const currentSlugRef = useRef<string | null>(sessionStorage.getItem(WS_SLUG_KEY))
+  const suspendedSlugsRef = useRef<Set<string>>(new Set())
   const wsRefreshPromiseRef = useRef<Promise<string> | null>(null)
 
   const setDark = useCallback((dark: boolean) => {
@@ -214,6 +216,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [asgardeo])
 
   const mintWorkspaceToken = useCallback(async (slug: string): Promise<string> => {
+    const slugKey = slug.toLowerCase()
+    if (suspendedSlugsRef.current.has(slugKey)) {
+      sessionStorage.removeItem(WS_TOKEN_KEY)
+      sessionStorage.removeItem(WS_EXP_KEY)
+      setSuspendedWorkspaceNotice(
+        `This workspace (${slug}) has been suspended by a platform administrator. Contact Invox support for assistance.`
+      )
+      return ''
+    }
     if (wsRefreshPromiseRef.current) return wsRefreshPromiseRef.current
     const promise = (async () => {
       try {
@@ -223,15 +234,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         sessionStorage.setItem(WS_EXP_KEY, String(expiresAt))
         sessionStorage.setItem(WS_SLUG_KEY, res.slug)
         currentSlugRef.current = res.slug
+        suspendedSlugsRef.current.delete(slugKey)
         setSuspendedWorkspaceNotice(null)
         setCurrentWorkspace((prev) =>
           prev && prev.slug === res.slug
-            ? { ...prev, role: res.role, currency: res.currency, membershipVersion: res.membershipVersion }
+            ? { ...prev, role: res.role, currency: res.currency, membershipVersion: res.membershipVersion, status: 'ACTIVE' }
             : prev
         )
         return res.token
       } catch (err: any) {
         if (err?.errorCode === 'TENANT_SUSPENDED') {
+          suspendedSlugsRef.current.add(slugKey)
+          sessionStorage.removeItem(WS_TOKEN_KEY)
+          sessionStorage.removeItem(WS_EXP_KEY)
+          setCurrentWorkspace((prev) =>
+            prev && prev.slug.toLowerCase() === slugKey ? { ...prev, status: 'SUSPENDED' } : prev
+          )
           setSuspendedWorkspaceNotice(
             `This workspace (${slug}) has been suspended by a platform administrator. Contact Invox support for assistance.`
           )
@@ -246,9 +264,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const getWorkspaceToken = useCallback(async (): Promise<string> => {
+    const slug = currentSlugRef.current
+    if (slug && suspendedSlugsRef.current.has(slug.toLowerCase())) {
+      return ''
+    }
     const token = sessionStorage.getItem(WS_TOKEN_KEY) || ''
     const exp = Number(sessionStorage.getItem(WS_EXP_KEY) || '0')
-    const slug = currentSlugRef.current
     if (token && exp > Date.now()) {
       return token
     }
@@ -315,11 +336,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
       workspacesRef.current = safeList
       setWorkspaces(safeList)
       setGatewayOffline(false)
+      suspendedSlugsRef.current = new Set(
+        safeList.filter((w) => w.status === 'SUSPENDED').map((w) => w.slug.toLowerCase())
+      )
       if (safeList.length > 0) {
         const preferred =
-          safeList.find((w) => w.slug === currentSlugRef.current) || safeList[0]
+          safeList.find((w) => w.slug === currentSlugRef.current) ||
+          safeList.find((w) => w.status === 'ACTIVE') ||
+          safeList[0]
+        currentSlugRef.current = preferred.slug
         setCurrentWorkspace(preferred)
-        await mintWorkspaceToken(preferred.slug)
+        if (preferred.status === 'SUSPENDED') {
+          sessionStorage.removeItem(WS_TOKEN_KEY)
+          sessionStorage.removeItem(WS_EXP_KEY)
+          setSuspendedWorkspaceNotice(
+            `This workspace (${preferred.name}) has been suspended by a platform administrator. Contact Invox support for assistance.`
+          )
+        } else {
+          await mintWorkspaceToken(preferred.slug)
+        }
       } else {
         setCurrentWorkspace(null)
       }
@@ -354,6 +389,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       sessionStorage.removeItem(WS_EXP_KEY)
       currentSlugRef.current = target.slug
       setCurrentWorkspace(target)
+      if (target.status === 'SUSPENDED' || suspendedSlugsRef.current.has(target.slug.toLowerCase())) {
+        setSuspendedWorkspaceNotice(
+          `This workspace (${target.name}) has been suspended by a platform administrator. Contact Invox support for assistance.`
+        )
+        return false
+      }
+      setSuspendedWorkspaceNotice(null)
       const token = await mintWorkspaceToken(target.slug)
       return Boolean(token)
     },
@@ -472,6 +514,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSuperAdminEligible(false)
     setSuperAdminActive(false)
     setSuspendedWorkspaceNotice(null)
+    suspendedSlugsRef.current.clear()
     setWorkspaces([])
     setCurrentWorkspace(null)
     setPendingInvites([])
@@ -490,6 +533,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const currentRole = currentWorkspace?.role ?? null
+  const isCurrentWorkspaceSuspended = Boolean(
+    currentWorkspace &&
+      (currentWorkspace.status === 'SUSPENDED' ||
+        suspendedSlugsRef.current.has(currentWorkspace.slug.toLowerCase()))
+  )
   const can = useCallback((perm: InvoxPermission) => roleHasPermission(currentRole, perm), [currentRole])
 
   return (
@@ -503,6 +551,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         identityChecked,
         superAdminEligible,
         superAdminActive,
+        isCurrentWorkspaceSuspended,
         suspendedWorkspaceNotice,
         clearSuspendedWorkspaceNotice,
         currentUser,

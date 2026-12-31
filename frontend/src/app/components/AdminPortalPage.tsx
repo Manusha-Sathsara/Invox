@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { motion } from 'motion/react'
 import {
@@ -82,11 +82,13 @@ export function AdminPortalPage() {
   const [overview, setOverview] = useState<PlatformOverview | null>(null)
   const [tenants, setTenants] = useState<AdminTenantSummary[]>([])
   const [tenantSearch, setTenantSearch] = useState('')
+  const [debouncedTenantSearch, setDebouncedTenantSearch] = useState('')
   const [tenantStatusFilter, setTenantStatusFilter] = useState<TenantStatus | ''>('')
   const [tenantPage, setTenantPage] = useState(0)
   const [tenantTotalPages, setTenantTotalPages] = useState(0)
   const [tenantTotal, setTenantTotal] = useState(0)
   const [loadingTenants, setLoadingTenants] = useState(false)
+  const tenantsSeqRef = useRef(0)
 
   // Suspend / Reactivate modal state
   const [actionDialog, setActionDialog] = useState<ActionDialogState>(null)
@@ -96,12 +98,30 @@ export function AdminPortalPage() {
   // Platform audit log state
   const [auditRows, setAuditRows] = useState<AdminAuditLog[]>([])
   const [auditAction, setAuditAction] = useState('')
+  const [debouncedAuditAction, setDebouncedAuditAction] = useState('')
   const [auditActor, setAuditActor] = useState('')
+  const [debouncedAuditActor, setDebouncedAuditActor] = useState('')
   const [auditVisibility, setAuditVisibility] = useState<AuditVisibility | ''>('')
   const [auditPage, setAuditPage] = useState(0)
   const [auditTotalPages, setAuditTotalPages] = useState(0)
   const [auditTotal, setAuditTotal] = useState(0)
   const [loadingAudit, setLoadingAudit] = useState(false)
+  const auditSeqRef = useRef(0)
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedTenantSearch(tenantSearch), 250)
+    return () => window.clearTimeout(id)
+  }, [tenantSearch])
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedAuditAction(auditAction), 250)
+    return () => window.clearTimeout(id)
+  }, [auditAction])
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedAuditActor(auditActor), 250)
+    return () => window.clearTimeout(id)
+  }, [auditActor])
 
   const workspaceReturnPath = currentWorkspace
     ? `/${currentWorkspace.slug}/dashboard`
@@ -109,56 +129,80 @@ export function AdminPortalPage() {
       ? `/${workspaces[0].slug}/dashboard`
       : '/register'
 
-  const loadWorkspacesAndOverview = useCallback(async () => {
+  const loadOverview = useCallback(async () => {
     if (!superAdminActive) return
+    try {
+      const ov = await adminApi.overview()
+      setOverview(ov)
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not load platform overview')
+    }
+  }, [superAdminActive])
+
+  const loadTenants = useCallback(async () => {
+    if (!superAdminActive) return
+    const seq = ++tenantsSeqRef.current
     setLoadingTenants(true)
     try {
-      const [ov, dir] = await Promise.all([
-        adminApi.overview(),
-        adminApi.listTenants({
-          q: tenantSearch.trim() || undefined,
-          status: tenantStatusFilter || undefined,
-          page: tenantPage,
-          size: 20,
-        }),
-      ])
-      setOverview(ov)
+      const dir = await adminApi.listTenants({
+        q: debouncedTenantSearch.trim() || undefined,
+        status: tenantStatusFilter || undefined,
+        page: tenantPage,
+        size: 20,
+      })
+      if (seq !== tenantsSeqRef.current) return
       setTenants(dir?.content || [])
       setTenantTotalPages(dir?.totalPages || 0)
       setTenantTotal(dir?.totalElements || 0)
     } catch (err: any) {
-      toast.error(err?.message || 'Could not load platform workspaces')
+      if (seq === tenantsSeqRef.current) {
+        toast.error(err?.message || 'Could not load platform workspaces')
+      }
     } finally {
-      setLoadingTenants(false)
+      if (seq === tenantsSeqRef.current) {
+        setLoadingTenants(false)
+      }
     }
-  }, [superAdminActive, tenantSearch, tenantStatusFilter, tenantPage])
+  }, [superAdminActive, debouncedTenantSearch, tenantStatusFilter, tenantPage])
 
   const loadAuditLogs = useCallback(async () => {
     if (!superAdminActive) return
+    const seq = ++auditSeqRef.current
     setLoadingAudit(true)
     try {
       const res = await adminApi.listAuditLogs({
-        action: auditAction.trim() || undefined,
-        actor: auditActor.trim() || undefined,
+        action: debouncedAuditAction.trim() || undefined,
+        actor: debouncedAuditActor.trim() || undefined,
         visibility: auditVisibility || undefined,
         page: auditPage,
         size: 25,
       })
+      if (seq !== auditSeqRef.current) return
       setAuditRows(res?.content || [])
       setAuditTotalPages(res?.totalPages || 0)
       setAuditTotal(res?.totalElements || 0)
     } catch (err: any) {
-      toast.error(err?.message || 'Could not load platform audit log')
+      if (seq === auditSeqRef.current) {
+        toast.error(err?.message || 'Could not load platform audit log')
+      }
     } finally {
-      setLoadingAudit(false)
+      if (seq === auditSeqRef.current) {
+        setLoadingAudit(false)
+      }
     }
-  }, [superAdminActive, auditAction, auditActor, auditVisibility, auditPage])
+  }, [superAdminActive, debouncedAuditAction, debouncedAuditActor, auditVisibility, auditPage])
+
+  useEffect(() => {
+    if (superAdminActive) {
+      loadOverview()
+    }
+  }, [superAdminActive, loadOverview])
 
   useEffect(() => {
     if (!superAdminActive) return
-    if (tab === 'workspaces') loadWorkspacesAndOverview()
+    if (tab === 'workspaces') loadTenants()
     if (tab === 'audit') loadAuditLogs()
-  }, [superAdminActive, tab, loadWorkspacesAndOverview, loadAuditLogs])
+  }, [superAdminActive, tab, loadTenants, loadAuditLogs])
 
   const handleConfirmStatusChange = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -179,7 +223,7 @@ export function AdminPortalPage() {
       }
       setActionDialog(null)
       setReason('')
-      await loadWorkspacesAndOverview()
+      await Promise.all([loadOverview(), loadTenants()])
     } catch (err: any) {
       toast.error(err?.message || 'Workspace status update failed')
     } finally {
@@ -370,7 +414,7 @@ export function AdminPortalPage() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => (tab === 'workspaces' ? loadWorkspacesAndOverview() : loadAuditLogs())}
+            onClick={() => (tab === 'workspaces' ? Promise.all([loadOverview(), loadTenants()]) : loadAuditLogs())}
           >
             <RefreshCw size={14} strokeWidth={1.6} className={loadingTenants || loadingAudit ? 'animate-spin' : ''} />
             Refresh

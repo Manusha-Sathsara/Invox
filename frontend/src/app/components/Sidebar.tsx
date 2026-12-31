@@ -167,7 +167,11 @@ export function Sidebar({
                     className="w-full h-9 px-2.5 rounded-[7px] flex items-center justify-between gap-2 text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors cursor-pointer"
                   >
                     <span className="truncate">{ws.name}</span>
-                    {ws.id === currentWorkspace?.id ? (
+                    {ws.status === 'SUSPENDED' ? (
+                      <span className="font-mono-tabular text-[10px] px-1.5 py-0.5 rounded bg-[var(--negative-soft)] text-[var(--negative)] flex-shrink-0">
+                        Suspended
+                      </span>
+                    ) : ws.id === currentWorkspace?.id ? (
                       <Check size={14} strokeWidth={1.75} className="text-[var(--accent)] flex-shrink-0" />
                     ) : (
                       <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
