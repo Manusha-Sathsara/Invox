@@ -350,6 +350,60 @@ class AdminPortalIntegrationTest {
                 .andExpect(status().isConflict());
     }
 
+    @Test
+    void platformAuditRedactsSensitiveTenantFieldsAndRejectsDisallowedSortProperties() throws Exception {
+        String adminJwt = apimJwt("admin-1", "ops@invox.io", List.of("InvoxSuperAdmin"),
+                "openid profile email invox:admin:read invox:admin:manage");
+        String ownerJwt = apimJwt("owner-1", "owner@gamma.test", List.of(), "openid profile email");
+
+        MvcResult created = mockMvc.perform(post("/api/v1/tenants")
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Gamma Exports",
+                                "slug", "gamma-exports",
+                                "taxId", "VAT-SECRET-99",
+                                "address", "42 Confidential Way",
+                                "bankInstructions", "WIRE-IBAN-SECRET-7788"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID gammaId = UUID.fromString(objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText());
+
+        mockMvc.perform(post("/api/v1/admin/tenants/{id}/suspend", gammaId)
+                        .header("X-JWT-Assertion", adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("reason", "Compliance audit check #901"))))
+                .andExpect(status().isOk());
+
+        // Platform audit log must NOT expose bankInstructions, taxId, or address from either WORKSPACE or PLATFORM_ONLY entries
+        MvcResult auditRes = mockMvc.perform(get("/api/v1/admin/audit-logs")
+                        .param("tenantId", gammaId.toString())
+                        .header("X-JWT-Assertion", adminJwt))
+                .andExpect(status().isOk())
+                .andReturn();
+        String auditBody = auditRes.getResponse().getContentAsString();
+        assertThat(auditBody)
+                .contains("Compliance audit check #901")
+                .doesNotContain("WIRE-IBAN-SECRET-7788")
+                .doesNotContain("VAT-SECRET-99")
+                .doesNotContain("42 Confidential Way");
+
+        // Disallowed sort properties return 400 (never 500); allowlisted properties return 200
+        mockMvc.perform(get("/api/v1/admin/tenants")
+                        .param("sort", "nonExistentField,asc")
+                        .header("X-JWT-Assertion", adminJwt))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/audit-logs")
+                        .param("sort", "beforeJson,desc")
+                        .header("X-JWT-Assertion", adminJwt))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/tenants")
+                        .param("sort", "name,asc")
+                        .header("X-JWT-Assertion", adminJwt))
+                .andExpect(status().isOk());
+    }
+
     private UUID createWorkspace(String apimJwt, String name, String slug) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/tenants")
                         .header("X-JWT-Assertion", apimJwt)

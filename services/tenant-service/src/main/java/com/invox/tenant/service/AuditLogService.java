@@ -1,7 +1,9 @@
 package com.invox.tenant.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.invox.security.CorrelationIdFilter;
 import com.invox.tenant.dto.AdminAuditLogResponse;
 import com.invox.tenant.dto.AuditLogResponse;
@@ -20,10 +22,18 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class AuditLogService {
+
+    private static final Set<String> PLATFORM_REDACTED_FIELDS = Set.of(
+            "bankInstructions",
+            "taxId",
+            "address",
+            "logoUrl"
+    );
 
     private final AuditLogRepository auditLogRepository;
     private final ObjectMapper objectMapper;
@@ -136,7 +146,47 @@ public class AuditLogService {
             }
             return cb.and(predicates.toArray(Predicate[]::new));
         };
-        return auditLogRepository.findAll(spec, pageable).map(AdminAuditLogResponse::from);
+        return auditLogRepository.findAll(spec, pageable).map(log -> new AdminAuditLogResponse(
+                log.getId(),
+                log.getTenantId(),
+                log.getActorSub(),
+                log.getActorEmail(),
+                log.getAction(),
+                log.getTargetType(),
+                log.getTargetId(),
+                log.getVisibility(),
+                redactSensitiveSnapshot(log.getBeforeJson()),
+                redactSensitiveSnapshot(log.getAfterJson()),
+                log.getCorrelationId(),
+                log.getCreatedAt()
+        ));
+    }
+
+    private String redactSensitiveSnapshot(String rawJson) {
+        if (!hasText(rawJson)) {
+            return rawJson;
+        }
+        try {
+            JsonNode tree = objectMapper.readTree(rawJson);
+            stripSensitiveFields(tree);
+            return objectMapper.writeValueAsString(tree);
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
+    }
+
+    private static void stripSensitiveFields(JsonNode node) {
+        if (node == null) {
+            return;
+        }
+        if (node instanceof ObjectNode obj) {
+            for (String field : PLATFORM_REDACTED_FIELDS) {
+                obj.remove(field);
+            }
+            obj.elements().forEachRemaining(AuditLogService::stripSensitiveFields);
+        } else if (node.isArray()) {
+            node.elements().forEachRemaining(AuditLogService::stripSensitiveFields);
+        }
     }
 
     private String toJson(Object value) {

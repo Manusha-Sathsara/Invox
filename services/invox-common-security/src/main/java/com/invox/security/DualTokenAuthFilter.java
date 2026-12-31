@@ -226,7 +226,7 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
         boolean hasRequiredRole = InvoxSecurityHttpSupport.hasText(requiredRole)
                 && platformRoles.contains(requiredRole);
 
-        boolean matchedBootstrap = isMatchedBootstrapAdmin(apimClaims, email, cfg);
+        boolean matchedBootstrap = isMatchedBootstrapAdmin(apimClaims, extractStrictEmail(apimClaims), cfg);
         boolean superAdminEligible = hasRequiredRole || matchedBootstrap;
 
         List<GrantedAuthority> authorities = new ArrayList<>(3);
@@ -401,6 +401,18 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
         String preferredUsername = extractStringClaim(claims, "preferred_username");
         if (preferredUsername != null) {
             return preferredUsername;
+        }
+        return extractStringClaim(claims, WSO2_EMAIL_CLAIM);
+    }
+
+    /**
+     * Reads strictly explicit email claims ({@code email} or WSO2 email URI) without falling back
+     * to {@code preferred_username}, used for local-dev bootstrap authorization matching.
+     */
+    private static String extractStrictEmail(JWTClaimsSet claims) {
+        String email = extractStringClaim(claims, "email");
+        if (email != null) {
+            return email;
         }
         return extractStringClaim(claims, WSO2_EMAIL_CLAIM);
     }

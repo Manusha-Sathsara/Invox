@@ -29,12 +29,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class AdminService {
 
     public static final int MAX_PAGE_SIZE = 100;
+    private static final Set<String> TENANT_SORT_FIELDS = Set.of(
+            "createdAt", "updatedAt", "name", "slug", "status"
+    );
+    private static final Set<String> AUDIT_SORT_FIELDS = Set.of(
+            "createdAt", "action", "visibility"
+    );
 
     private final TenantRepository tenantRepository;
     private final MembershipRepository membershipRepository;
@@ -79,7 +86,7 @@ public class AdminService {
             TenantStatus status,
             Pageable pageable
     ) {
-        Pageable bounded = clampPageable(pageable);
+        Pageable bounded = clampAndValidatePageable(pageable, TENANT_SORT_FIELDS);
         Specification<Tenant> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             if (status != null) {
@@ -127,11 +134,11 @@ public class AdminService {
             throw new TenantApiException(HttpStatus.CONFLICT, "Workspace is already suspended");
         }
 
-        Map<String, Object> before = TenantService.snapshotTenant(tenant);
+        Map<String, Object> before = snapshotOperationalStatus(tenant);
         tenant.setStatus(TenantStatus.SUSPENDED);
         tenant = tenantRepository.saveAndFlush(tenant);
 
-        Map<String, Object> after = new LinkedHashMap<>(TenantService.snapshotTenant(tenant));
+        Map<String, Object> after = new LinkedHashMap<>(snapshotOperationalStatus(tenant));
         after.put("reason", request.reason());
 
         auditLogService.record(
@@ -165,11 +172,11 @@ public class AdminService {
             throw new TenantApiException(HttpStatus.CONFLICT, "Workspace is already active");
         }
 
-        Map<String, Object> before = TenantService.snapshotTenant(tenant);
+        Map<String, Object> before = snapshotOperationalStatus(tenant);
         tenant.setStatus(TenantStatus.ACTIVE);
         tenant = tenantRepository.saveAndFlush(tenant);
 
-        Map<String, Object> after = new LinkedHashMap<>(TenantService.snapshotTenant(tenant));
+        Map<String, Object> after = new LinkedHashMap<>(snapshotOperationalStatus(tenant));
         after.put("reason", request.reason());
 
         auditLogService.record(
@@ -195,7 +202,13 @@ public class AdminService {
             AuditVisibility visibility,
             Pageable pageable
     ) {
-        return auditLogService.findForPlatform(tenantId, action, actor, visibility, clampPageable(pageable));
+        return auditLogService.findForPlatform(
+                tenantId,
+                action,
+                actor,
+                visibility,
+                clampAndValidatePageable(pageable, AUDIT_SORT_FIELDS)
+        );
     }
 
     private AdminTenantSummaryResponse toSummary(Tenant tenant) {
@@ -231,10 +244,26 @@ public class AdminService {
         return map;
     }
 
-    static Pageable clampPageable(Pageable pageable) {
+    private static Map<String, Object> snapshotOperationalStatus(Tenant tenant) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", tenant.getId());
+        map.put("slug", tenant.getSlug());
+        map.put("status", tenant.getStatus().name());
+        return map;
+    }
+
+    static Pageable clampAndValidatePageable(Pageable pageable, Set<String> allowedSortProperties) {
         if (pageable == null || pageable.isUnpaged()) {
             return PageRequest.of(0, 20);
         }
+        pageable.getSort().forEach(order -> {
+            if (!allowedSortProperties.contains(order.getProperty())) {
+                throw new TenantApiException(
+                        HttpStatus.BAD_REQUEST,
+                        "Unsupported sort property: " + order.getProperty()
+                );
+            }
+        });
         int page = Math.max(0, pageable.getPageNumber());
         int size = Math.min(MAX_PAGE_SIZE, Math.max(1, pageable.getPageSize()));
         return PageRequest.of(page, size, pageable.getSort());

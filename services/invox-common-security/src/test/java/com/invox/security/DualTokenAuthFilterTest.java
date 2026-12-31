@@ -672,6 +672,19 @@ class DualTokenAuthFilterTest {
                 .map(GrantedAuthority::getAuthority)
                 .collect(Collectors.toSet());
         assertThat(granted).containsExactlyInAnyOrder("ROLE_PLATFORM_ADMIN", "platform:read", "platform:manage");
+
+        // preferred_username alone (without email claim) must NEVER satisfy email bootstrap
+        String preferredUsernameOnlyJwt = TestKeyPairSupport.signRs256(
+                apimKeyPair, APIM_ISSUER, "boot-2", null, null, null,
+                Instant.now().plusSeconds(300),
+                Map.of("preferred_username", "admin@invox.test", "email_verified", true, "scope", "openid profile email"));
+        MockHttpServletRequest req4 = request("GET", "/api/v1/tenants/register");
+        req4.addHeader(APIM_HEADER, preferredUsernameOnlyJwt);
+        AtomicReference<Authentication> auth4 = new AtomicReference<>();
+        bootstrapFilter.doFilter(req4, new MockHttpServletResponse(),
+                (req, res) -> auth4.set(SecurityContextHolder.getContext().getAuthentication()));
+        assertThat(((InvoxPrincipal) auth4.get().getPrincipal()).superAdminEligible()).isFalse();
+        assertThat(auth4.get().getAuthorities()).isEmpty();
         assertContextsAreCleared();
     }
 
