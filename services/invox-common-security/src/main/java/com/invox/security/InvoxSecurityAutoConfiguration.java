@@ -18,7 +18,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.core.Ordered;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
+
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Set;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationManagerResolver;
 import org.springframework.security.authentication.AuthenticationProvider;
@@ -42,6 +47,8 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableConfigurationProperties(InvoxSecurityProperties.class)
 @EnableMethodSecurity
 public class InvoxSecurityAutoConfiguration {
+
+    private static final Set<String> BOOTSTRAP_ALLOWED_PROFILES = Set.of("local", "dev", "test");
 
     @Bean
     @ConditionalOnMissingBean(name = "apimJwtVerifier")
@@ -94,8 +101,10 @@ public class InvoxSecurityAutoConfiguration {
             @Qualifier("apimJwtVerifier") RsaJwtVerifier apimJwtVerifier,
             @Qualifier("workspaceJwtVerifier") RsaJwtVerifier workspaceJwtVerifier,
             InvoxSecurityProperties properties,
+            Environment environment,
             ObjectProvider<ObjectMapper> objectMapperProvider
     ) throws Exception {
+        validateSuperAdminBootstrapConfiguration(properties, environment);
         ObjectMapper objectMapper = objectMapperProvider.getIfAvailable(ObjectMapper::new);
         // Constructed directly here so Spring Boot does not auto-register a duplicate servlet filter outside the chain.
         DualTokenAuthFilter dualTokenAuthFilter = new DualTokenAuthFilter(
@@ -138,6 +147,26 @@ public class InvoxSecurityAutoConfiguration {
                 })
                 .addFilterBefore(dualTokenAuthFilter, UsernamePasswordAuthenticationFilter.class)
                 .build();
+    }
+
+    static void validateSuperAdminBootstrapConfiguration(
+            InvoxSecurityProperties properties,
+            Environment environment
+    ) {
+        if (properties == null || !properties.getSuperAdmin().isAllowEmailBootstrap()) {
+            return;
+        }
+        String[] activeProfiles = environment != null ? environment.getActiveProfiles() : new String[0];
+        boolean allowed = Arrays.stream(activeProfiles)
+                .filter(InvoxSecurityHttpSupport::hasText)
+                .map(profile -> profile.trim().toLowerCase(Locale.ROOT))
+                .anyMatch(BOOTSTRAP_ALLOWED_PROFILES::contains);
+        if (!allowed) {
+            throw new IllegalStateException(
+                    "invox.security.super-admin.allow-email-bootstrap may only be enabled when an allowlisted "
+                            + "dev profile (local, dev, test) is active"
+            );
+        }
     }
 
     @Bean

@@ -365,6 +365,37 @@ class InvoxSecurityAutoConfigurationTest {
         });
     }
 
+    @Test
+    void emailBootstrapFailsStartupUnlessAllowlistedDevProfileIsActive() {
+        // Fails with no active profile, prod, azure, and staging
+        for (String profile : new String[]{"", "prod", "azure", "staging"}) {
+            WebApplicationContextRunner runner = withValidKeys()
+                    .withPropertyValues(
+                            "invox.security.super-admin.allow-email-bootstrap=true",
+                            "invox.security.super-admin.bootstrap-emails=admin@invox.test"
+                    );
+            if (!profile.isEmpty()) {
+                runner = runner.withPropertyValues("spring.profiles.active=" + profile);
+            }
+            runner.run(context -> {
+                assertThat(context).as("profile=%s", profile).hasFailed();
+                assertThat(context.getStartupFailure())
+                        .hasStackTraceContaining("allow-email-bootstrap");
+            });
+        }
+
+        // Succeeds under allowlisted local, dev, and test profiles
+        for (String profile : new String[]{"local", "dev", "test"}) {
+            withValidKeys()
+                    .withPropertyValues(
+                            "spring.profiles.active=" + profile,
+                            "invox.security.super-admin.allow-email-bootstrap=true",
+                            "invox.security.super-admin.bootstrap-emails=admin@invox.test"
+                    )
+                    .run(context -> assertThat(context).as("profile=%s", profile).hasNotFailed());
+        }
+    }
+
     @Configuration(proxyBeanMethods = false)
     static class CustomTenantResolverConfiguration {
         @Bean

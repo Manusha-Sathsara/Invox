@@ -20,7 +20,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Enumeration;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -36,6 +38,10 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(DualTokenAuthFilter.class);
     private static final String WSO2_EMAIL_CLAIM = "http://wso2.org/claims/emailaddress";
+    private static final String WSO2_ROLE_CLAIM = "http://wso2.org/claims/role";
+    public static final String ROLE_PLATFORM_ADMIN = "ROLE_PLATFORM_ADMIN";
+    public static final String PLATFORM_READ_AUTHORITY = "platform:read";
+    public static final String PLATFORM_MANAGE_AUTHORITY = "platform:manage";
     private static final UUID NIL_TENANT_ID = new UUID(0L, 0L);
 
     private final RsaJwtVerifier apimVerifier;
@@ -91,9 +97,10 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
             return;
         }
         String email = extractEmail(apimClaims);
+        PlatformAccess platformAccess = resolvePlatformAccess(apimClaims, sub, email);
 
         if (matchesAny(request, path, properties.getIdentityOnlyPaths())) {
-            proceedIdentityOnly(request, response, filterChain, sub, email);
+            proceedIdentityOnly(request, response, filterChain, sub, email, platformAccess);
             return;
         }
 
@@ -110,7 +117,7 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
         }
 
         if (rawWorkspaceToken == null) {
-            proceedIdentityOnly(request, response, filterChain, sub, email);
+            proceedIdentityOnly(request, response, filterChain, sub, email, platformAccess);
             return;
         }
 
@@ -149,7 +156,18 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
         }
         authorities.add(new SimpleGrantedAuthority("ROLE_" + role.name()));
 
-        InvoxPrincipal principal = new InvoxPrincipal(sub, email, tenantId, role, permissions, membershipVersion);
+        // Tenant-scoped routes derive granted authorities strictly from WorkspaceRole (zero platform:* escalation).
+        InvoxPrincipal principal = new InvoxPrincipal(
+                sub,
+                email,
+                tenantId,
+                role,
+                permissions,
+                membershipVersion,
+                platformAccess.platformRoles(),
+                platformAccess.platformScopes(),
+                platformAccess.superAdminEligible()
+        );
         UsernamePasswordAuthenticationToken authentication =
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities);
 
@@ -170,11 +188,22 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain,
             String sub,
-            String email
+            String email,
+            PlatformAccess platformAccess
     ) throws ServletException, IOException {
-        InvoxPrincipal principal = new InvoxPrincipal(sub, email, null, null, Set.of(), 0L);
+        InvoxPrincipal principal = new InvoxPrincipal(
+                sub,
+                email,
+                null,
+                null,
+                Set.of(),
+                0L,
+                platformAccess.platformRoles(),
+                platformAccess.platformScopes(),
+                platformAccess.superAdminEligible()
+        );
         UsernamePasswordAuthenticationToken authentication =
-                UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of());
+                UsernamePasswordAuthenticationToken.authenticated(principal, null, platformAccess.authorities());
 
         try {
             TenantContext.clear();
@@ -186,6 +215,137 @@ public class DualTokenAuthFilter extends OncePerRequestFilter {
             SecurityContextHolder.clearContext();
             TenantContext.clear();
         }
+    }
+
+    private PlatformAccess resolvePlatformAccess(JWTClaimsSet apimClaims, String sub, String email) {
+        Set<String> platformRoles = extractPlatformRoles(apimClaims);
+        Set<String> platformScopes = extractPlatformScopes(apimClaims);
+        InvoxSecurityProperties.SuperAdminProperties cfg = properties.getSuperAdmin();
+
+        String requiredRole = cfg.getRequiredRole() != null ? cfg.getRequiredRole().trim() : "";
+        boolean hasRequiredRole = InvoxSecurityHttpSupport.hasText(requiredRole)
+                && platformRoles.contains(requiredRole);
+
+        boolean matchedBootstrap = isMatchedBootstrapAdmin(apimClaims, email, cfg);
+        boolean superAdminEligible = hasRequiredRole || matchedBootstrap;
+
+        List<GrantedAuthority> authorities = new ArrayList<>(3);
+        if (matchedBootstrap) {
+            log.warn(
+                    "Local-dev email bootstrap granted platform admin access [correlationId={}, sub={}, email={}]",
+                    MDC.get(CorrelationIdFilter.MDC_KEY),
+                    sub,
+                    email
+            );
+            authorities.add(new SimpleGrantedAuthority(ROLE_PLATFORM_ADMIN));
+            authorities.add(new SimpleGrantedAuthority(PLATFORM_READ_AUTHORITY));
+            authorities.add(new SimpleGrantedAuthority(PLATFORM_MANAGE_AUTHORITY));
+        } else if (hasRequiredRole) {
+            if (!cfg.isRequireScopesWithRole()) {
+                authorities.add(new SimpleGrantedAuthority(ROLE_PLATFORM_ADMIN));
+                authorities.add(new SimpleGrantedAuthority(PLATFORM_READ_AUTHORITY));
+                authorities.add(new SimpleGrantedAuthority(PLATFORM_MANAGE_AUTHORITY));
+            } else {
+                String readScope = cfg.getReadScope() != null ? cfg.getReadScope().trim() : "";
+                String manageScope = cfg.getManageScope() != null ? cfg.getManageScope().trim() : "";
+                boolean hasManage = InvoxSecurityHttpSupport.hasText(manageScope)
+                        && platformScopes.contains(manageScope);
+                boolean hasRead = (InvoxSecurityHttpSupport.hasText(readScope)
+                        && platformScopes.contains(readScope)) || hasManage;
+                if (hasRead) {
+                    authorities.add(new SimpleGrantedAuthority(PLATFORM_READ_AUTHORITY));
+                }
+                if (hasManage) {
+                    authorities.add(new SimpleGrantedAuthority(PLATFORM_MANAGE_AUTHORITY));
+                }
+                if (hasRead || hasManage) {
+                    authorities.add(new SimpleGrantedAuthority(ROLE_PLATFORM_ADMIN));
+                }
+            }
+        }
+
+        return new PlatformAccess(platformRoles, platformScopes, superAdminEligible, List.copyOf(authorities));
+    }
+
+    private static boolean isMatchedBootstrapAdmin(
+            JWTClaimsSet claims,
+            String email,
+            InvoxSecurityProperties.SuperAdminProperties cfg
+    ) {
+        if (!cfg.isAllowEmailBootstrap() || cfg.getBootstrapEmails().isEmpty() || !InvoxSecurityHttpSupport.hasText(email)) {
+            return false;
+        }
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        boolean emailMatches = cfg.getBootstrapEmails().stream()
+                .filter(InvoxSecurityHttpSupport::hasText)
+                .map(entry -> entry.trim().toLowerCase(Locale.ROOT))
+                .anyMatch(normalizedEmail::equals);
+        if (!emailMatches) {
+            return false;
+        }
+        return !cfg.isRequireEmailVerifiedForBootstrap() || isEmailVerified(claims);
+    }
+
+    private static boolean isEmailVerified(JWTClaimsSet claims) {
+        Object value = claims.getClaim("email_verified");
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        if (value instanceof String str) {
+            return "true".equalsIgnoreCase(str.trim());
+        }
+        return false;
+    }
+
+    /**
+     * Reads ONLY explicit role claims ({@code roles} and {@code http://wso2.org/claims/role}).
+     * {@code groups} is intentionally ignored to preserve strict authorization boundaries.
+     */
+    private static Set<String> extractPlatformRoles(JWTClaimsSet claims) {
+        Set<String> roles = new LinkedHashSet<>();
+        addClaimTokens(claims.getClaim("roles"), ",", roles);
+        addClaimTokens(claims.getClaim(WSO2_ROLE_CLAIM), ",", roles);
+        return Set.copyOf(roles);
+    }
+
+    private static Set<String> extractPlatformScopes(JWTClaimsSet claims) {
+        Set<String> scopes = new LinkedHashSet<>();
+        addClaimTokens(claims.getClaim("scope"), "\\s+", scopes);
+        addClaimTokens(claims.getClaim("scp"), "\\s+", scopes);
+        return Set.copyOf(scopes);
+    }
+
+    private static void addClaimTokens(Object rawClaim, String delimiterRegex, Set<String> target) {
+        if (rawClaim == null) {
+            return;
+        }
+        if (rawClaim instanceof String str) {
+            for (String token : str.split(delimiterRegex)) {
+                String trimmed = token.trim();
+                if (!trimmed.isEmpty()) {
+                    target.add(trimmed);
+                }
+            }
+            return;
+        }
+        if (rawClaim instanceof Collection<?> items) {
+            for (Object item : items) {
+                if (item instanceof String str) {
+                    String trimmed = str.trim();
+                    if (!trimmed.isEmpty()) {
+                        target.add(trimmed);
+                    }
+                }
+            }
+        }
+    }
+
+    private record PlatformAccess(
+            Set<String> platformRoles,
+            Set<String> platformScopes,
+            boolean superAdminEligible,
+            List<GrantedAuthority> authorities
+    ) {
     }
 
     private boolean matchesAny(HttpServletRequest request, String path, List<String> patterns) {
