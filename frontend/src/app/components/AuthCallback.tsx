@@ -114,7 +114,10 @@ export function AuthCallback() {
           navigate('/register', { replace: true })
         }
       } catch (err: any) {
-        if (active) setErrorMsg(err?.message || 'Sign-in could not be completed.')
+        if (active) {
+          sessionStorage.removeItem('invox_post_login_redirect')
+          setErrorMsg(err?.message || 'Sign-in could not be completed.')
+        }
       }
     }
 

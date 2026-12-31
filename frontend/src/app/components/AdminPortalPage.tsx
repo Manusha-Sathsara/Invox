@@ -66,8 +66,11 @@ export function AdminPortalPage() {
     toggleDark,
     isAuthenticated,
     identityChecked,
+    identityError,
     superAdminEligible,
     superAdminActive,
+    resetAdminElevation,
+    refreshIdentity,
     currentUser,
     currentWorkspace,
     workspaces,
@@ -135,9 +138,14 @@ export function AdminPortalPage() {
       const ov = await adminApi.overview()
       setOverview(ov)
     } catch (err: any) {
+      if (err?.status === 401) {
+        toast.error('Admin session expired — please re-authenticate')
+        resetAdminElevation()
+        return
+      }
       toast.error(err?.message || 'Could not load platform overview')
     }
-  }, [superAdminActive])
+  }, [superAdminActive, resetAdminElevation])
 
   const loadTenants = useCallback(async () => {
     if (!superAdminActive) return
@@ -156,6 +164,11 @@ export function AdminPortalPage() {
       setTenantTotal(dir?.totalElements || 0)
     } catch (err: any) {
       if (seq === tenantsSeqRef.current) {
+        if (err?.status === 401) {
+          toast.error('Admin session expired — please re-authenticate')
+          resetAdminElevation()
+          return
+        }
         toast.error(err?.message || 'Could not load platform workspaces')
       }
     } finally {
@@ -163,7 +176,7 @@ export function AdminPortalPage() {
         setLoadingTenants(false)
       }
     }
-  }, [superAdminActive, debouncedTenantSearch, tenantStatusFilter, tenantPage])
+  }, [superAdminActive, debouncedTenantSearch, tenantStatusFilter, tenantPage, resetAdminElevation])
 
   const loadAuditLogs = useCallback(async () => {
     if (!superAdminActive) return
@@ -183,6 +196,11 @@ export function AdminPortalPage() {
       setAuditTotal(res?.totalElements || 0)
     } catch (err: any) {
       if (seq === auditSeqRef.current) {
+        if (err?.status === 401) {
+          toast.error('Admin session expired — please re-authenticate')
+          resetAdminElevation()
+          return
+        }
         toast.error(err?.message || 'Could not load platform audit log')
       }
     } finally {
@@ -190,7 +208,7 @@ export function AdminPortalPage() {
         setLoadingAudit(false)
       }
     }
-  }, [superAdminActive, debouncedAuditAction, debouncedAuditActor, auditVisibility, auditPage])
+  }, [superAdminActive, debouncedAuditAction, debouncedAuditActor, auditVisibility, auditPage, resetAdminElevation])
 
   useEffect(() => {
     if (superAdminActive) {
@@ -225,6 +243,12 @@ export function AdminPortalPage() {
       setReason('')
       await Promise.all([loadOverview(), loadTenants()])
     } catch (err: any) {
+      if (err?.status === 401) {
+        toast.error('Admin session expired — please re-authenticate')
+        setActionDialog(null)
+        resetAdminElevation()
+        return
+      }
       toast.error(err?.message || 'Workspace status update failed')
     } finally {
       setActionBusy(false)
@@ -278,6 +302,38 @@ export function AdminPortalPage() {
             <div className="invox-shimmer-bar h-full w-2/5 rounded-full bg-[var(--accent)]" />
           </div>
         </div>
+      </div>
+    )
+  }
+
+  // State 2b: Transient network/5xx error verifying identity -> Retry UI (never falsely say Access Restricted)
+  if (identityError) {
+    return (
+      <div className="relative min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] px-4 overflow-hidden">
+        <AmbientBackdrop polarity={isDark ? 'dark' : 'light'} intensity="subtle" />
+        <SpotlightCard className="relative z-10 w-full max-w-md rounded-[20px] border border-[var(--hairline-strong)] bg-[var(--bg-surface)]/94 backdrop-blur-xl p-8 text-center space-y-5">
+          <div className="w-11 h-11 rounded-[12px] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center mx-auto">
+            <AlertTriangle size={19} strokeWidth={1.6} />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-[20px] font-medium text-[var(--text-primary)] tracking-[-0.02em]">
+              Could not verify operator access
+            </h1>
+            <p className="text-[13px] text-[var(--text-secondary)] leading-[1.55]">
+              The workspace identity service is starting up or temporarily unreachable. Retry in a moment.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+            <Button variant="accent" className="w-full sm:w-auto rounded-full" onClick={() => void refreshIdentity()}>
+              <RefreshCw size={14} strokeWidth={1.6} />
+              Retry verification
+            </Button>
+            <Button variant="ghost" className="w-full sm:w-auto rounded-full" onClick={() => navigate(workspaceReturnPath)}>
+              <ArrowLeft size={14} strokeWidth={1.6} />
+              Back to Workspace
+            </Button>
+          </div>
+        </SpotlightCard>
       </div>
     )
   }

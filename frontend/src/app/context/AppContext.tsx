@@ -29,8 +29,10 @@ interface AppContextValue {
   isAuthenticated: boolean
   authLoading: boolean
   identityChecked: boolean
+  identityError: boolean
   superAdminEligible: boolean
   superAdminActive: boolean
+  resetAdminElevation: () => void
   isCurrentWorkspaceSuspended: boolean
   suspendedWorkspaceNotice: string | null
   clearSuspendedWorkspaceNotice: () => void
@@ -146,6 +148,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState(() => hasValidStoredSession())
   const [authLoading, setAuthLoading] = useState(false)
   const [identityChecked, setIdentityChecked] = useState(false)
+  const [identityError, setIdentityError] = useState(false)
   const [superAdminEligible, setSuperAdminEligible] = useState(false)
   const [superAdminActive, setSuperAdminActive] = useState(false)
   const [suspendedWorkspaceNotice, setSuspendedWorkspaceNotice] = useState<string | null>(null)
@@ -201,6 +204,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const getAccessToken = useCallback(async (): Promise<string> => {
+    // Prefer a valid, non-expired PKCE token in sessionStorage so SDK refresh cannot clobber an elevated admin token.
+    const stored = sessionStorage.getItem(ACCESS_TOKEN_KEY) || ''
+    if (stored) {
+      const claims = parseJwt(stored)
+      if (claims && (typeof claims.exp !== 'number' || claims.exp * 1000 > Date.now() + 15_000)) {
+        return stored
+      }
+    }
     if (asgardeo && typeof asgardeo.getAccessToken === 'function') {
       try {
         const sdkToken = await asgardeo.getAccessToken()
@@ -209,10 +220,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
           return sdkToken
         }
       } catch {
-        // fall through to stored PKCE token
+        // fall through to stored token
       }
     }
-    return sessionStorage.getItem(ACCESS_TOKEN_KEY) || ''
+    return stored
   }, [asgardeo])
 
   const mintWorkspaceToken = useCallback(async (slug: string): Promise<string> => {
@@ -297,20 +308,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!sessionStorage.getItem(ACCESS_TOKEN_KEY)) {
       setSuperAdminEligible(false)
       setSuperAdminActive(false)
+      setIdentityError(false)
       setIdentityChecked(true)
       return
     }
+    setIdentityError(false)
     try {
       const profile = await tenantApi.getMe()
       setSuperAdminEligible(Boolean(profile?.superAdminEligible))
       setSuperAdminActive(Boolean(profile?.superAdminActive))
-    } catch {
+    } catch (err: any) {
       setSuperAdminEligible(false)
       setSuperAdminActive(false)
+      if (err?.status === 401) {
+        clearStoredAuth()
+        currentSlugRef.current = null
+        workspacesRef.current = []
+        setIsAuthenticated(false)
+        setCurrentUser(null)
+        setWorkspaces([])
+        setCurrentWorkspace(null)
+        setPendingInvites([])
+      } else {
+        setIdentityError(true)
+      }
     } finally {
       setIdentityChecked(true)
     }
   }, [])
+
+  const resetAdminElevation = useCallback(() => {
+    setSuperAdminActive(false)
+    void refreshIdentity()
+  }, [refreshIdentity])
 
   const refreshPendingInvites = useCallback(async () => {
     if (!sessionStorage.getItem(ACCESS_TOKEN_KEY)) return
@@ -414,9 +444,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [isAuthenticated, refreshIdentity, refreshWorkspaces, refreshPendingInvites])
 
-  // Sync if Asgardeo SDK session is active AND holds a valid non-expired JWT
+  // Sync if Asgardeo SDK session is active AND no valid PKCE session is already stored
   useEffect(() => {
-    if (!asgardeo?.isSignedIn) return
+    if (!asgardeo?.isSignedIn || hasValidStoredSession()) return
     let cancelled = false
     Promise.resolve(asgardeo.getAccessToken?.())
       .then(async (token: any) => {
@@ -513,6 +543,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setCurrentUser(null)
     setSuperAdminEligible(false)
     setSuperAdminActive(false)
+    setIdentityError(false)
     setSuspendedWorkspaceNotice(null)
     suspendedSlugsRef.current.clear()
     setWorkspaces([])
@@ -549,8 +580,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         isAuthenticated,
         authLoading,
         identityChecked,
+        identityError,
         superAdminEligible,
         superAdminActive,
+        resetAdminElevation,
         isCurrentWorkspaceSuspended,
         suspendedWorkspaceNotice,
         clearSuspendedWorkspaceNotice,

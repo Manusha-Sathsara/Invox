@@ -55,7 +55,7 @@ public class TenantService {
     public static final String ERROR_CODE_TENANT_SUSPENDED = "TENANT_SUSPENDED";
     private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9-]{3,64}$");
     private static final Set<String> RESERVED_SLUGS = Set.of(
-            "current", "invitations", "my-workspaces", "check-slug", "admin", "api", "system", "well-known"
+            "me", "current", "invitations", "my-workspaces", "check-slug", "admin", "api", "system", "well-known"
     );
 
     private final TenantRepository tenantRepository;
