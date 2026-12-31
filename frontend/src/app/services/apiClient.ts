@@ -5,6 +5,7 @@ export interface ProblemDetailPayload {
   title?: string
   status?: number
   detail?: string
+  errorCode?: string
   correlationId?: string
   errors?: Record<string, string>
 }
@@ -12,6 +13,7 @@ export interface ProblemDetailPayload {
 export class ApiError extends Error {
   status: number
   detail: string
+  errorCode?: string
   correlationId?: string
   fieldErrors?: Record<string, string>
 
@@ -21,6 +23,7 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
     this.detail = message
+    this.errorCode = payload?.errorCode
     this.correlationId = payload?.correlationId
     this.fieldErrors = payload?.errors
   }

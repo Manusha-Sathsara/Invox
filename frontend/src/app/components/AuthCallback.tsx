@@ -94,6 +94,14 @@ export function AuthCallback() {
         if (!active) return
         setStepIdx(2)
 
+        // Read & clear post-login redirect immediately; strictly allowlist '/admin' to prevent open redirects.
+        const postLoginRedirect = sessionStorage.getItem('invox_post_login_redirect')
+        sessionStorage.removeItem('invox_post_login_redirect')
+        if (postLoginRedirect === '/admin') {
+          navigate('/admin', { replace: true })
+          return
+        }
+
         const pendingInviteToken = sessionStorage.getItem('invox_pending_invite_token')
         if (pendingInviteToken) {
           navigate(`/invite?token=${encodeURIComponent(pendingInviteToken)}`, { replace: true })

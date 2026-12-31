@@ -1,4 +1,6 @@
 export type WorkspaceRole = 'OWNER' | 'ADMIN' | 'ACCOUNTANT' | 'VIEWER'
+export type TenantStatus = 'ACTIVE' | 'SUSPENDED' | 'DELETED'
+export type AuditVisibility = 'WORKSPACE' | 'PLATFORM_ONLY'
 export type MemberStatus = 'ACTIVE' | 'SUSPENDED' | 'REMOVED'
 export type InvitationStatus = 'INVITED' | 'ACCEPTED' | 'DECLINED' | 'REVOKED' | 'EXPIRED'
 export type InvoiceStatus = 'DRAFT' | 'SENT' | 'PARTIAL' | 'PAID' | 'OVERDUE' | 'VOID'
@@ -93,6 +95,51 @@ export interface AppUser {
   name: string
   email: string
   initials: string
+}
+
+export interface IdentityProfile {
+  sub: string
+  email?: string | null
+  superAdminEligible: boolean
+  superAdminActive: boolean
+}
+
+export interface PlatformOverview {
+  totalTenants: number
+  activeTenants: number
+  suspendedTenants: number
+  deletedTenants: number
+  totalActiveMemberships: number
+  uniqueUsers: number
+  pendingInvitations: number
+}
+
+export interface AdminTenantSummary {
+  id: string
+  name: string
+  slug: string
+  status: TenantStatus
+  currency: string
+  hasIssuedInvoice: boolean
+  activeMemberCount: number
+  ownerEmails: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminAuditLog {
+  id: string
+  tenantId: string
+  actorSub: string
+  actorEmail?: string | null
+  action: string
+  targetType: string
+  targetId?: string | null
+  visibility: AuditVisibility
+  beforeJson?: string | null
+  afterJson?: string | null
+  correlationId?: string | null
+  createdAt: string
 }
 
 export interface WorkspaceSummary {

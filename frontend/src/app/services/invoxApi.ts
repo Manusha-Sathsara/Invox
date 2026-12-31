@@ -1,11 +1,15 @@
 import { apiRequest, toQueryString } from './apiClient'
 import type {
+  AdminAuditLog,
+  AdminTenantSummary,
   AnalyticsRange,
   AnalyticsSummary,
   AuditLogResponse,
+  AuditVisibility,
   ContextTokenResponse,
   Customer,
   EmailLogEntry,
+  IdentityProfile,
   InvitationResponse,
   Invoice,
   InvoiceItem,
@@ -16,7 +20,9 @@ import type {
   Payment,
   PaymentMethod,
   PdfJob,
+  PlatformOverview,
   Product,
+  TenantStatus,
   WorkspaceDetail,
   WorkspaceRole,
   WorkspaceSummary,
@@ -25,6 +31,13 @@ import type {
 // ─── Workspaces, RBAC & Audit Log (tenant-service :8081) ─────────────────────
 
 export const tenantApi = {
+  getMe: () =>
+    apiRequest<IdentityProfile>({
+      service: 'tenants',
+      path: '/me',
+      identityOnly: true,
+    }),
+
   createWorkspace: (payload: {
     name: string
     slug: string
@@ -209,6 +222,56 @@ export const tenantApi = {
     apiRequest<PageResponse<AuditLogResponse>>({
       service: 'tenants',
       path: `/current/audit-logs${toQueryString(params || {})}`,
+    }),
+}
+
+// ─── Platform Super Admin (tenant-service :8081 / InvoxAdminAPI) ─────────────
+
+export const adminApi = {
+  overview: () =>
+    apiRequest<PlatformOverview>({
+      service: 'admin',
+      path: '/overview',
+      identityOnly: true,
+    }),
+
+  listTenants: (params?: { q?: string; status?: TenantStatus | ''; page?: number; size?: number }) =>
+    apiRequest<PageResponse<AdminTenantSummary>>({
+      service: 'admin',
+      path: `/tenants${toQueryString(params || {})}`,
+      identityOnly: true,
+    }),
+
+  suspendTenant: (tenantId: string, reason: string) =>
+    apiRequest<AdminTenantSummary>({
+      service: 'admin',
+      path: `/tenants/${encodeURIComponent(tenantId)}/suspend`,
+      method: 'POST',
+      identityOnly: true,
+      body: JSON.stringify({ reason }),
+    }),
+
+  reactivateTenant: (tenantId: string, reason: string) =>
+    apiRequest<AdminTenantSummary>({
+      service: 'admin',
+      path: `/tenants/${encodeURIComponent(tenantId)}/reactivate`,
+      method: 'POST',
+      identityOnly: true,
+      body: JSON.stringify({ reason }),
+    }),
+
+  listAuditLogs: (params?: {
+    tenantId?: string
+    action?: string
+    actor?: string
+    visibility?: AuditVisibility | ''
+    page?: number
+    size?: number
+  }) =>
+    apiRequest<PageResponse<AdminAuditLog>>({
+      service: 'admin',
+      path: `/audit-logs${toQueryString(params || {})}`,
+      identityOnly: true,
     }),
 }
 

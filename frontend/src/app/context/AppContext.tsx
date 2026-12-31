@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useAsgardeo } from '@asgardeo/react'
-import { asgardeoConfig } from '../config/asgardeoConfig'
+import { ADMIN_ELEVATION_SCOPES, asgardeoConfig } from '../config/asgardeoConfig'
 import { configureApiAuth } from '../services/apiClient'
 import { tenantApi } from '../services/invoxApi'
 import { createPkceChallenge, generateOAuthState, parseJwt } from '../utils/pkce'
@@ -28,6 +28,11 @@ interface AppContextValue {
   setDark: (dark: boolean) => void
   isAuthenticated: boolean
   authLoading: boolean
+  identityChecked: boolean
+  superAdminEligible: boolean
+  superAdminActive: boolean
+  suspendedWorkspaceNotice: string | null
+  clearSuspendedWorkspaceNotice: () => void
   currentUser: AppUser | null
   workspaces: WorkspaceSummary[]
   workspacesLoading: boolean
@@ -39,8 +44,10 @@ interface AppContextValue {
   setCommandPaletteOpen: (open: boolean) => void
   can: (permission: InvoxPermission) => boolean
   startSignIn: () => Promise<void>
+  startAdminSignIn: () => Promise<void>
   completeSignIn: (payload: { accessToken: string; idToken?: string }) => Promise<WorkspaceSummary[]>
   signOut: () => void
+  refreshIdentity: () => Promise<void>
   refreshWorkspaces: () => Promise<WorkspaceSummary[]>
   refreshPendingInvites: () => Promise<void>
   selectWorkspace: (slug: string) => Promise<boolean>
@@ -137,9 +144,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [isAuthenticated, setIsAuthenticated] = useState(() => hasValidStoredSession())
   const [authLoading, setAuthLoading] = useState(false)
+  const [identityChecked, setIdentityChecked] = useState(false)
+  const [superAdminEligible, setSuperAdminEligible] = useState(false)
+  const [superAdminActive, setSuperAdminActive] = useState(false)
+  const [suspendedWorkspaceNotice, setSuspendedWorkspaceNotice] = useState<string | null>(null)
   const [workspacesLoading, setWorkspacesLoading] = useState(false)
   const [gatewayOffline, setGatewayOffline] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+
+  const clearSuspendedWorkspaceNotice = useCallback(() => {
+    setSuspendedWorkspaceNotice(null)
+  }, [])
 
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() => {
     if (!hasValidStoredSession()) return null
@@ -208,13 +223,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
         sessionStorage.setItem(WS_EXP_KEY, String(expiresAt))
         sessionStorage.setItem(WS_SLUG_KEY, res.slug)
         currentSlugRef.current = res.slug
+        setSuspendedWorkspaceNotice(null)
         setCurrentWorkspace((prev) =>
           prev && prev.slug === res.slug
             ? { ...prev, role: res.role, currency: res.currency, membershipVersion: res.membershipVersion }
             : prev
         )
         return res.token
-      } catch {
+      } catch (err: any) {
+        if (err?.errorCode === 'TENANT_SUSPENDED') {
+          setSuspendedWorkspaceNotice(
+            `This workspace (${slug}) has been suspended by a platform administrator. Contact Invox support for assistance.`
+          )
+        }
         return ''
       } finally {
         wsRefreshPromiseRef.current = null
@@ -250,6 +271,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
     })
   }, [getAccessToken, getWorkspaceToken, mintWorkspaceToken])
+
+  const refreshIdentity = useCallback(async () => {
+    if (!sessionStorage.getItem(ACCESS_TOKEN_KEY)) {
+      setSuperAdminEligible(false)
+      setSuperAdminActive(false)
+      setIdentityChecked(true)
+      return
+    }
+    try {
+      const profile = await tenantApi.getMe()
+      setSuperAdminEligible(Boolean(profile?.superAdminEligible))
+      setSuperAdminActive(Boolean(profile?.superAdminActive))
+    } catch {
+      setSuperAdminEligible(false)
+      setSuperAdminActive(false)
+    } finally {
+      setIdentityChecked(true)
+    }
+  }, [])
 
   const refreshPendingInvites = useCallback(async () => {
     if (!sessionStorage.getItem(ACCESS_TOKEN_KEY)) return
@@ -322,10 +362,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (isAuthenticated) {
+      refreshIdentity()
       refreshWorkspaces()
       refreshPendingInvites()
+    } else {
+      setSuperAdminEligible(false)
+      setSuperAdminActive(false)
+      setIdentityChecked(true)
     }
-  }, [isAuthenticated, refreshWorkspaces, refreshPendingInvites])
+  }, [isAuthenticated, refreshIdentity, refreshWorkspaces, refreshPendingInvites])
 
   // Sync if Asgardeo SDK session is active AND holds a valid non-expired JWT
   useEffect(() => {
@@ -360,10 +405,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const state = generateOAuthState()
       sessionStorage.setItem('pkce_verifier', verifier)
       sessionStorage.setItem('oauth_state', state)
+      sessionStorage.removeItem('invox_post_login_redirect')
       const params = new URLSearchParams({
         client_id: asgardeoConfig.clientId,
         response_type: 'code',
         scope: asgardeoConfig.scope.join(' '),
+        redirect_uri: asgardeoConfig.afterSignInUrl,
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        state,
+      })
+      window.location.href = `${asgardeoConfig.baseUrl.replace(/\/+$/, '')}/oauth2/authorize?${params.toString()}`
+    } finally {
+      setAuthLoading(false)
+    }
+  }, [])
+
+  const startAdminSignIn = useCallback(async () => {
+    setAuthLoading(true)
+    try {
+      const { verifier, challenge } = await createPkceChallenge()
+      const state = generateOAuthState()
+      sessionStorage.setItem('pkce_verifier', verifier)
+      sessionStorage.setItem('oauth_state', state)
+      sessionStorage.setItem('invox_post_login_redirect', '/admin')
+      const params = new URLSearchParams({
+        client_id: asgardeoConfig.clientId,
+        response_type: 'code',
+        scope: ADMIN_ELEVATION_SCOPES.join(' '),
         redirect_uri: asgardeoConfig.afterSignInUrl,
         code_challenge: challenge,
         code_challenge_method: 'S256',
@@ -384,17 +453,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const user = userFromClaims(claims)
       sessionStorage.setItem(USER_KEY, JSON.stringify(user))
       setCurrentUser(user)
+      setIdentityChecked(false)
       setIsAuthenticated(true)
-      const [loadedWorkspaces] = await Promise.all([refreshWorkspaces(), refreshPendingInvites()])
+      const [loadedWorkspaces] = await Promise.all([
+        refreshWorkspaces(),
+        refreshPendingInvites(),
+        refreshIdentity(),
+      ])
       return loadedWorkspaces
     },
-    [refreshWorkspaces, refreshPendingInvites]
+    [refreshWorkspaces, refreshPendingInvites, refreshIdentity]
   )
 
   const signOut = useCallback(() => {
     const idTokenHint = sessionStorage.getItem(ID_TOKEN_KEY)
     setIsAuthenticated(false)
     setCurrentUser(null)
+    setSuperAdminEligible(false)
+    setSuperAdminActive(false)
+    setSuspendedWorkspaceNotice(null)
     setWorkspaces([])
     setCurrentWorkspace(null)
     setPendingInvites([])
@@ -423,6 +500,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setDark,
         isAuthenticated,
         authLoading,
+        identityChecked,
+        superAdminEligible,
+        superAdminActive,
+        suspendedWorkspaceNotice,
+        clearSuspendedWorkspaceNotice,
         currentUser,
         workspaces,
         workspacesLoading,
@@ -434,8 +516,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setCommandPaletteOpen,
         can,
         startSignIn,
+        startAdminSignIn,
         completeSignIn,
         signOut,
+        refreshIdentity,
         refreshWorkspaces,
         refreshPendingInvites,
         selectWorkspace,
