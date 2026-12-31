@@ -51,6 +51,12 @@ public class EmailOutbox {
     @Column(name = "invoice_id")
     private UUID invoiceId;
 
+    @Column(name = "invoice_snapshot_json", columnDefinition = "TEXT")
+    private String invoiceSnapshotJson;
+
+    @Column(name = "attachment_filename", length = 128)
+    private String attachmentFilename;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 24)
     private EmailStatus status;

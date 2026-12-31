@@ -26,10 +26,13 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import jakarta.mail.BodyPart;
+import jakarta.mail.Multipart;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -89,6 +92,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -198,6 +202,9 @@ class NotificationServiceIntegrationTest {
 
     @Autowired
     private EmailOutboxWorker emailOutboxWorker;
+
+    @Autowired
+    private PdfGeneratorService pdfGeneratorService;
 
     @BeforeEach
     void resetState() {
@@ -533,8 +540,8 @@ class NotificationServiceIntegrationTest {
                         .header("X-Workspace-Token", viewerWs)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"invoiceNumber":"INV-2026-2009","customerEmail":"billing@globex.test"}
-                                """))
+                                {"invoiceId":"%s","customerEmail":"billing@globex.test"}
+                                """.formatted(invoiceId)))
                 .andExpect(status().isForbidden());
 
         mockServer.verify();
@@ -548,15 +555,22 @@ class NotificationServiceIntegrationTest {
         String otherApim = apimJwt("admin-2", "admin@t2.test");
         String otherWs = workspaceJwt("admin-2", TENANT_2, WorkspaceRole.ADMIN);
 
+        InvoiceSnapshot snapshot = sampleInvoice(invoiceId, TENANT_1, "INV-2026-3001\r\nBcc:evil@attacker.test", 2L);
+        snapshot.setCustomerName("<script>alert(1)</script>Acme");
+        snapshot.setCustomerEmail("ap@acme.test");
+        snapshot.setNotes("<b>Important</b> payment note");
+        snapshot.setStatus("SENT");
+
+        mockServer.expect(ExpectedCount.times(2), requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + invoiceId))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.OK)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(objectMapper.writeValueAsString(snapshot)));
+
         String body = objectMapper.writeValueAsString(Map.of(
                 "invoiceId", invoiceId.toString(),
-                "invoiceNumber", "INV-2026-3001\r\nBcc:evil@attacker.test",
-                "customerName", "<script>alert(1)</script>Acme",
                 "customerEmail", "ap@acme.test",
-                "currency", "USD",
-                "totalAmount", "995.50",
-                "dueDate", "2026-12-31",
-                "notes", "<b>Important</b> payment note"
+                "attachPdf", true
         ));
 
         MvcResult first = mockMvc.perform(post("/api/v1/notifications/emails/invoice-issued")
@@ -567,6 +581,7 @@ class NotificationServiceIntegrationTest {
                         .content(body))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.hasAttachment").value(true))
                 .andReturn();
 
         MvcResult second = mockMvc.perform(post("/api/v1/notifications/emails/invoice-issued")
@@ -593,6 +608,7 @@ class NotificationServiceIntegrationTest {
         assertThat(emailOutboxWorker.processOnce()).isEqualTo(1);
         EmailOutbox sent = emailOutboxRepository.findById(UUID.fromString(emailId1)).orElseThrow();
         assertThat(sent.getStatus()).isEqualTo(EmailStatus.SENT);
+        mockServer.verify();
 
         // Tenant 1 sees email; Tenant 2 sees empty page
         mockMvc.perform(get("/api/v1/notifications/emails")
@@ -629,7 +645,8 @@ class NotificationServiceIntegrationTest {
         enabledProps.setMaxBackoffSeconds(10);
         enabledProps.setMaxAttempts(3);
 
-        EmailOutboxWorker smtpWorker = new EmailOutboxWorker(emailOutboxQueue, provider, enabledProps);
+        EmailOutboxWorker smtpWorker = new EmailOutboxWorker(
+                emailOutboxQueue, provider, enabledProps, pdfGeneratorService, objectMapper);
         for (int attempt = 1; attempt <= 2; attempt++) {
             smtpWorker.processOnce();
             EmailOutbox mid = emailOutboxRepository.findById(failingEmail.getId()).orElseThrow();
@@ -854,6 +871,165 @@ class NotificationServiceIntegrationTest {
                 UUID.randomUUID(), NIL_TENANT,
                 Timestamp.from(now), Timestamp.from(now), Timestamp.from(now)))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void invoiceIssuedEmailAttachesGeneratedPdfRejectsCrossTenantAndRejectsMismatchOrDraft() throws Exception {
+        UUID invoiceId = UUID.randomUUID();
+        UUID draftId = UUID.randomUUID();
+        UUID otherTenantInvoiceId = UUID.randomUUID();
+        String acctApim = apimJwt("acct-pdf", "acct-pdf@t1.test");
+        String acctWs = workspaceJwt("acct-pdf", TENANT_1, WorkspaceRole.ACCOUNTANT);
+
+        // Register all MockRestServiceServer expectations upfront in call order
+        InvoiceSnapshot foreignSnapshot = sampleInvoice(otherTenantInvoiceId, TENANT_2, "INV-FOREIGN-1", 1L);
+        foreignSnapshot.setStatus("SENT");
+        InvoiceSnapshot sentSnapshot = sampleInvoice(invoiceId, TENANT_1, "INV-2027-9001", 2L);
+        sentSnapshot.setStatus("SENT");
+        InvoiceSnapshot draftSnapshot = sampleInvoice(draftId, TENANT_1, "DRAFT", 1L);
+        draftSnapshot.setStatus("DRAFT");
+
+        mockServer.expect(ExpectedCount.once(), requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + otherTenantInvoiceId))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.OK)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(objectMapper.writeValueAsString(foreignSnapshot)));
+        mockServer.expect(ExpectedCount.once(), requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + invoiceId))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.OK)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(objectMapper.writeValueAsString(sentSnapshot)));
+        mockServer.expect(ExpectedCount.once(), requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + draftId))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.OK)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(objectMapper.writeValueAsString(draftSnapshot)));
+        mockServer.expect(ExpectedCount.times(2), requestTo(INVOICE_SERVICE_URL + "/api/v1/invoices/" + invoiceId))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.OK)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(objectMapper.writeValueAsString(sentSnapshot)));
+
+        // 1. Cross-tenant invoice snapshot is rejected with 404
+        mockMvc.perform(post("/api/v1/notifications/emails/invoice-issued")
+                        .header("X-JWT-Assertion", acctApim)
+                        .header("X-Workspace-Token", acctWs)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "invoiceId", otherTenantInvoiceId.toString(),
+                                "customerEmail", "accounts@globex.test",
+                                "attachPdf", true
+                        ))))
+                .andExpect(status().isNotFound());
+
+        // 2. Recipient email mismatch is rejected with 400 even when attachPdf=false
+        mockMvc.perform(post("/api/v1/notifications/emails/invoice-issued")
+                        .header("X-JWT-Assertion", acctApim)
+                        .header("X-Workspace-Token", acctWs)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "invoiceId", invoiceId.toString(),
+                                "customerEmail", "attacker@evil.test",
+                                "attachPdf", false
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        // 3. DRAFT invoice is rejected with 409 even when attachPdf=false
+        mockMvc.perform(post("/api/v1/notifications/emails/invoice-issued")
+                        .header("X-JWT-Assertion", acctApim)
+                        .header("X-Workspace-Token", acctWs)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "invoiceId", draftId.toString(),
+                                "customerEmail", "accounts@globex.test",
+                                "attachPdf", false
+                        ))))
+                .andExpect(status().isConflict());
+
+        // 4. Valid attachPdf=true enqueues snapshot + safe filename and omits raw bodyHtml/snapshotJson from HTTP JSON
+        MvcResult withPdfRes = mockMvc.perform(post("/api/v1/notifications/emails/invoice-issued")
+                        .header("X-JWT-Assertion", acctApim)
+                        .header("X-Workspace-Token", acctWs)
+                        .header("Idempotency-Key", "pdf-attach-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "invoiceId", invoiceId.toString(),
+                                "customerEmail", "accounts@globex.test",
+                                "attachPdf", true
+                        ))))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.hasAttachment").value(true))
+                .andExpect(jsonPath("$.attachmentFilename").value("INV-2027-9001.pdf"))
+                .andReturn();
+
+        JsonNode withPdfJson = objectMapper.readTree(withPdfRes.getResponse().getContentAsString());
+        assertThat(withPdfJson.has("bodyHtml")).isFalse();
+        assertThat(withPdfJson.has("invoiceSnapshotJson")).isFalse();
+
+        // Dispatch through enabled SMTP worker -> verify real PDF bytes attached
+        JavaMailSender capturingSender = mock(JavaMailSender.class);
+        when(capturingSender.createMimeMessage()).thenAnswer(inv -> new MimeMessage(Session.getInstance(new Properties())));
+        @SuppressWarnings("unchecked")
+        ObjectProvider<JavaMailSender> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(capturingSender);
+
+        MailProperties enabledProps = new MailProperties();
+        enabledProps.setEnabled(true);
+        enabledProps.setFrom("billing@invox.test");
+        enabledProps.setMaxAttempts(3);
+
+        EmailOutboxWorker smtpWorker = new EmailOutboxWorker(
+                emailOutboxQueue, provider, enabledProps, pdfGeneratorService, objectMapper);
+        try {
+            assertThat(smtpWorker.processOnce()).isEqualTo(1);
+            ArgumentCaptor<MimeMessage> msgCaptor = ArgumentCaptor.forClass(MimeMessage.class);
+            verify(capturingSender).send(msgCaptor.capture());
+
+            MimeMessage sentMsg = msgCaptor.getValue();
+            sentMsg.saveChanges();
+            assertThat(sentMsg.getContent()).isInstanceOf(Multipart.class);
+            byte[] pdfBytes = extractPdfAttachment((Multipart) sentMsg.getContent(), "INV-2027-9001.pdf");
+            assertThat(pdfBytes).isNotNull();
+            try (PdfReader reader = new PdfReader(pdfBytes)) {
+                String text = new PdfTextExtractor(reader).getTextFromPage(1);
+                assertThat(text).contains("INV-2027-9001").contains("Globex Corporation").contains("Enterprise Design System");
+            }
+        } finally {
+            smtpWorker.shutdown();
+        }
+
+        // 5. attachPdf=false sends HTML-only without attachment while still validating authoritative snapshot
+        mockMvc.perform(post("/api/v1/notifications/emails/invoice-issued")
+                        .header("X-JWT-Assertion", acctApim)
+                        .header("X-Workspace-Token", acctWs)
+                        .header("Idempotency-Key", "pdf-attach-none-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "invoiceId", invoiceId.toString(),
+                                "customerEmail", "accounts@globex.test",
+                                "attachPdf", false
+                        ))))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.hasAttachment").value(false))
+                .andExpect(jsonPath("$.attachmentFilename").doesNotExist());
+
+        mockServer.verify();
+    }
+
+    private static byte[] extractPdfAttachment(Multipart multipart, String expectedFilename) throws Exception {
+        for (int i = 0; i < multipart.getCount(); i++) {
+            BodyPart part = multipart.getBodyPart(i);
+            Object content = part.getContent();
+            if (content instanceof Multipart nested) {
+                byte[] found = extractPdfAttachment(nested, expectedFilename);
+                if (found != null) {
+                    return found;
+                }
+            } else if (expectedFilename.equals(part.getFileName())) {
+                return part.getInputStream().readAllBytes();
+            }
+        }
+        return null;
     }
 
     private static InvoiceSnapshot sampleInvoice(UUID invoiceId, UUID tenantId, String number, long version) {

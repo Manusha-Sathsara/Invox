@@ -2,21 +2,26 @@ package com.invox.notification.dto;
 
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Email;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
 
+/**
+ * Request to enqueue an invoice email. {@code invoiceId} is unconditionally required so
+ * {@code EmailOutboxService} always verifies invoice status, financial totals, and recipient email
+ * against the authoritative {@code invoice-service} snapshot (preventing client tampering even when
+ * {@code attachPdf=false}).
+ */
 public record InvoiceIssuedEmailRequest(
+        @NotNull(message = "invoiceId is required")
         UUID invoiceId,
-        @NotBlank(message = "invoiceNumber is required")
         @Size(max = 64, message = "invoiceNumber must not exceed 64 characters")
         String invoiceNumber,
         @Size(max = 200, message = "customerName must not exceed 200 characters")
         String customerName,
-        @NotBlank(message = "customerEmail is required")
         @Email(message = "customerEmail must be a valid email address")
         @Size(max = 255, message = "customerEmail must not exceed 255 characters")
         String customerEmail,
@@ -28,6 +33,7 @@ public record InvoiceIssuedEmailRequest(
         @Size(max = 1000, message = "notes must not exceed 1000 characters")
         String notes,
         @Size(max = 200, message = "workspaceName must not exceed 200 characters")
-        String workspaceName
+        String workspaceName,
+        Boolean attachPdf
 ) {
 }

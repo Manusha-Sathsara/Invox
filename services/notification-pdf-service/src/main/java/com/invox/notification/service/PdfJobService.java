@@ -32,6 +32,7 @@ public class PdfJobService {
     private static final UUID NIL_TENANT = new UUID(0L, 0L);
 
     private final InvoiceReadClient invoiceReadClient;
+    private final TenantReadClient tenantReadClient;
     private final PdfJobQueue pdfJobQueue;
     private final PdfJobRepository pdfJobRepository;
     private final PdfStoragePort pdfStoragePort;
@@ -53,6 +54,8 @@ public class PdfJobService {
                 workspaceToken,
                 correlationId
         );
+        tenantReadClient.resolveWorkspaceName(apimAssertion, workspaceToken, correlationId)
+                .ifPresent(snapshot::setWorkspaceName);
 
         String snapshotJson = serializeSnapshot(snapshot);
         PdfJob job = pdfJobQueue.enqueue(tenantId, invoiceId, snapshot.getVersion(), snapshotJson, requestedBySub);

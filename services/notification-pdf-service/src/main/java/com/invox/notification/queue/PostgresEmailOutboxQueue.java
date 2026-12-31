@@ -43,6 +43,7 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
 
     private static final String SELECT_COLUMNS =
             "id, tenant_id, idempotency_key, recipient_email, subject, body_html, invoice_id, "
+                    + "invoice_snapshot_json, attachment_filename, "
                     + "status, attempts, max_attempts, locked_by, locked_until, next_run_at, "
                     + "last_error, created_at, updated_at";
 
@@ -52,11 +53,11 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
 
     private static final String INSERT_H2_SQL =
             "INSERT INTO notification.email_outbox (" + SELECT_COLUMNS + ") "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, ?, NULL, ?, ?)";
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, ?, NULL, ?, ?)";
 
     private static final String INSERT_PG_SQL =
             "INSERT INTO notification.email_outbox (" + SELECT_COLUMNS + ") "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, ?, NULL, ?, ?) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, ?, NULL, ?, ?) "
                     + "ON CONFLICT (tenant_id, idempotency_key) DO NOTHING";
 
     private static final String ACTIVE_BY_TENANT_SQL =
@@ -134,7 +135,9 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
             String recipientEmail,
             String subject,
             String bodyHtml,
-            UUID invoiceId
+            UUID invoiceId,
+            String invoiceSnapshotJson,
+            String attachmentFilename
     ) {
         if (tenantId == null || NIL_TENANT.equals(tenantId)) {
             throw new IllegalArgumentException("Valid non-nil tenantId is required");
@@ -163,6 +166,12 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
         boolean postgres = dialectDetector.isPostgres();
         String safeSubject = truncate(subject.replaceAll("[\\r\\n]+", " ").trim(), 255);
         String safeRecipient = truncate(recipientEmail.trim(), 255);
+        String safeAttachmentFilename = (attachmentFilename == null || attachmentFilename.isBlank())
+                ? null
+                : truncate(attachmentFilename.trim(), 128);
+        String safeSnapshotJson = (invoiceSnapshotJson == null || invoiceSnapshotJson.isBlank())
+                ? null
+                : invoiceSnapshotJson;
 
         for (int attempt = 0; attempt < MAX_ENQUEUE_RETRIES; attempt++) {
             UUID emailId = UUID.randomUUID();
@@ -177,6 +186,8 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
                             safeSubject,
                             bodyHtml,
                             invoiceId,
+                            safeSnapshotJson,
+                            safeAttachmentFilename,
                             EmailStatus.PENDING.name(),
                             maxAttempts,
                             Timestamp.from(now),
@@ -200,6 +211,8 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
                                 safeSubject,
                                 bodyHtml,
                                 invoiceId,
+                                safeSnapshotJson,
+                                safeAttachmentFilename,
                                 EmailStatus.PENDING.name(),
                                 maxAttempts,
                                 Timestamp.from(now),
@@ -445,6 +458,8 @@ public class PostgresEmailOutboxQueue implements EmailOutboxQueue {
                 .subject(rs.getString("subject"))
                 .bodyHtml(rs.getString("body_html"))
                 .invoiceId(rs.getObject("invoice_id", UUID.class))
+                .invoiceSnapshotJson(rs.getString("invoice_snapshot_json"))
+                .attachmentFilename(rs.getString("attachment_filename"))
                 .status(EmailStatus.valueOf(rs.getString("status")))
                 .attempts(rs.getInt("attempts"))
                 .maxAttempts(rs.getInt("max_attempts"))

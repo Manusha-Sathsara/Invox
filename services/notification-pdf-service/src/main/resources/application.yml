@@ -63,6 +63,9 @@ invox:
     invoice-url: ${INVOICE_SERVICE_URL:http://localhost:8084}
     invoice-connect-timeout-ms: ${INVOICE_SERVICE_CONNECT_TIMEOUT_MS:3000}
     invoice-read-timeout-ms: ${INVOICE_SERVICE_READ_TIMEOUT_MS:5000}
+    tenant-url: ${TENANT_SERVICE_URL:http://localhost:8081}
+    tenant-connect-timeout-ms: ${TENANT_SERVICE_CONNECT_TIMEOUT_MS:1000}
+    tenant-read-timeout-ms: ${TENANT_SERVICE_READ_TIMEOUT_MS:2000}
   pdf:
     worker-concurrency: ${PDF_WORKER_CONCURRENCY:2}
     max-per-tenant: ${PDF_MAX_PER_TENANT:2}

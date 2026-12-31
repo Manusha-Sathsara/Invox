@@ -12,13 +12,26 @@ import java.util.UUID;
  */
 public interface EmailOutboxQueue {
 
-    EmailOutbox enqueue(
+    default EmailOutbox enqueue(
             UUID tenantId,
             String idempotencyKey,
             String recipientEmail,
             String subject,
             String bodyHtml,
             UUID invoiceId
+    ) {
+        return enqueue(tenantId, idempotencyKey, recipientEmail, subject, bodyHtml, invoiceId, null, null);
+    }
+
+    EmailOutbox enqueue(
+            UUID tenantId,
+            String idempotencyKey,
+            String recipientEmail,
+            String subject,
+            String bodyHtml,
+            UUID invoiceId,
+            String invoiceSnapshotJson,
+            String attachmentFilename
     );
 
     List<EmailOutbox> claimNextBatch(String workerId, int maxBatch, int maxPerTenant, Duration leaseDuration);

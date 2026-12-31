@@ -131,9 +131,20 @@ public class NotificationController {
     @PreAuthorize("hasAuthority('invoices:issue')")
     public ResponseEntity<EmailOutboxResponse> enqueueInvoiceIssuedEmail(
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @Valid @RequestBody InvoiceIssuedEmailRequest request
+            @Valid @RequestBody InvoiceIssuedEmailRequest request,
+            HttpServletRequest httpRequest
     ) {
-        EmailOutboxResponse response = emailOutboxService.enqueueInvoiceIssued(idempotencyKey, request);
+        String apimAssertion = httpRequest.getHeader(InvoiceReadClient.HEADER_APIM_ASSERTION);
+        String workspaceToken = httpRequest.getHeader(InvoiceReadClient.HEADER_WORKSPACE_TOKEN);
+        String correlationId = MDC.get(CorrelationIdFilter.MDC_KEY);
+
+        EmailOutboxResponse response = emailOutboxService.enqueueInvoiceIssued(
+                idempotencyKey,
+                request,
+                apimAssertion,
+                workspaceToken,
+                correlationId
+        );
         HttpStatus status = response.status() == EmailStatus.SENT ? HttpStatus.OK : HttpStatus.ACCEPTED;
         return ResponseEntity.status(status).body(response);
     }
