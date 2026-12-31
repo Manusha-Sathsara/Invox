@@ -192,7 +192,7 @@ foreach ($spec in $apiSpecs) {
     }
 
     $needsRedeploy = $false
-    if ($apiId -and $UpdateOpenApi) {
+    if ($apiId -and $UpdateOpenApi -and $action -eq "EXISTED") {
         $yamlPath = Join-Path $ApisDir $spec.File
         if (-not (Test-Path $yamlPath)) {
             throw "OpenAPI file not found: $yamlPath"
@@ -231,8 +231,20 @@ foreach ($spec in $apiSpecs) {
     }
 
     if (-not $hasDeployedRev -or $needsRedeploy) {
+        # Prune oldest undeployed revision if at WSO2 APIM's default 5-revision cap
+        if ($revListResp.Status -eq 200 -and $revListResp.Json.list -and $revListResp.Json.list.Count -ge 5) {
+            $undeployed = @($revListResp.Json.list | Where-Object { -not $_.deploymentInfo -or $_.deploymentInfo.Count -eq 0 })
+            if ($undeployed.Count -gt 0) {
+                $oldest = $undeployed | Sort-Object -Property createdTime | Select-Object -First 1
+                Invoke-CurlJson -Method "DELETE" `
+                    -Url "$base/api/am/publisher/v4/apis/$apiId/revisions/$($oldest.id)" `
+                    -ExtraArgs $authHeader | Out-Null
+            }
+        }
+        $revDesc = if ($needsRedeploy) { "Updated Invox OpenAPI specification" } else { "Initial Invox gateway revision" }
+        $revBody = @{ description = $revDesc } | ConvertTo-Json -Compress
         $newRevResp = Invoke-CurlJson -Method "POST" -Url "$base/api/am/publisher/v4/apis/$apiId/revisions" `
-            -ExtraArgs $authHeader -BodyJson '{"description":"Initial Invox gateway revision"}'
+            -ExtraArgs $authHeader -BodyJson $revBody
         if ($newRevResp.Status -ne 201) {
             throw "Failed creating revision for $($spec.Name) (HTTP $($newRevResp.Status)): $($newRevResp.Raw)"
         }
