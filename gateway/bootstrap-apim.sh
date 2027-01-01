@@ -62,7 +62,8 @@ max_attempts=48
 while [ "${attempt}" -lt "${max_attempts}" ]; do
     dcr_code=$(curl -sS ${CURL_TLS} -o /dev/null -w "%{http_code}" "${APIM_BASE_URL}/client-registration/v0.17/register" 2>/dev/null || echo "000")
     pub_code=$(curl -sS ${CURL_TLS} -o /dev/null -w "%{http_code}" "${APIM_BASE_URL}/api/am/publisher/v4/apis" 2>/dev/null || echo "000")
-    if [ "${dcr_code}" = "401" ] && [ "${pub_code}" = "401" ]; then
+    # GET on DCR endpoint returns 405 Method Not Allowed (or 401) once the webapp is ready
+    if { [ "${dcr_code}" = "401" ] || [ "${dcr_code}" = "405" ]; } && [ "${pub_code}" = "401" ]; then
         break
     fi
     attempt=$((attempt + 1))

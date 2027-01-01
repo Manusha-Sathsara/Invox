@@ -115,10 +115,25 @@ websub_event_receiver_https_endpoint = \"https://localhost:8021\"
 "
 fi
 
+# 3b. Optional super_admin password sync so WSO2_ADMIN_PASSWORD matches bootstrap-apim.sh
+CUSTOM_ADMIN_TOML=""
+STRIP_SUPER_ADMIN="0"
+if [ -n "${WSO2_ADMIN_PASSWORD:-}" ]; then
+    ESC_ADMIN_USER=$(escape_toml "${WSO2_ADMIN_USER:-admin}")
+    ESC_ADMIN_PASS=$(escape_toml "${WSO2_ADMIN_PASSWORD}")
+    STRIP_SUPER_ADMIN="1"
+    CUSTOM_ADMIN_TOML="
+[super_admin]
+username = \"${ESC_ADMIN_USER}\"
+password = \"${ESC_ADMIN_PASS}\"
+create_admin_account = true
+"
+fi
+
 # 4. Strip conflicting TOML sections cleanly before appending Invox hardened config
 if [ -f "${DEPLOYMENT_TOML}" ]; then
     TMP_TOML="/tmp/invox-deployment.toml"
-    awk -v strip_ks="${STRIP_KEYSTORE}" -v strip_gw="${STRIP_GW_ENV}" '
+    awk -v strip_ks="${STRIP_KEYSTORE}" -v strip_gw="${STRIP_GW_ENV}" -v strip_sa="${STRIP_SUPER_ADMIN}" '
         /^# --- INVOX HARDENED CONFIG START ---/ { skip_block = 1; next }
         /^# --- INVOX HARDENED CONFIG END ---/   { skip_block = 0; next }
         skip_block { next }
@@ -127,7 +142,8 @@ if [ -f "${DEPLOYMENT_TOML}" ]; then
                 $0 ~ /^\[apim\.jwt\][[:space:]]*$/ ||
                 $0 ~ /^\[apim\.jwt\.gateway_generator\][[:space:]]*$/ ||
                 (strip_ks == "1" && $0 ~ /^\[keystore\.primary\][[:space:]]*$/) ||
-                (strip_gw == "1" && $0 ~ /^\[\[apim\.gateway\.environment\]\][[:space:]]*$/)) {
+                (strip_gw == "1" && $0 ~ /^\[\[apim\.gateway\.environment\]\][[:space:]]*$/) ||
+                (strip_sa == "1" && $0 ~ /^\[super_admin\][[:space:]]*$/)) {
                 skip_section = 1
                 next
             } else {
@@ -172,6 +188,7 @@ expose_headers = ["ETag", "X-Correlation-Id", "Content-Disposition"]
 allow_credentials = false
 ${CUSTOM_VHOST_TOML}
 ${CUSTOM_KEYSTORE_TOML}
+${CUSTOM_ADMIN_TOML}
 # --- INVOX HARDENED CONFIG END ---
 EOF
 
