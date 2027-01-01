@@ -738,8 +738,25 @@ export function SettingsView() {
                     {emailLogs.map((e) => (
                       <tr key={e.id} className="border-b last:border-b-0 border-[var(--hairline)]">
                         <td className="px-4 py-3 font-mono-tabular text-[12px] text-[var(--text-primary)]">{e.recipientEmail}</td>
-                        <td className="px-4 py-3 text-[var(--text-secondary)]">{e.subject}</td>
-                        <td className="px-4 py-3"><StatusDot tone={statusTone(e.status)} label={formatStatusLabel(e.status)} /></td>
+                        <td className="px-4 py-3 text-[var(--text-secondary)]">
+                          <div className="flex items-center gap-2">
+                            <span>{e.subject}</span>
+                            {e.hasAttachment && (
+                              <span
+                                className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] bg-[var(--accent-soft)] text-[var(--accent)] font-mono-tabular text-[10px] font-medium shrink-0"
+                                title={e.attachmentFilename || 'PDF attached'}
+                              >
+                                PDF
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusDot
+                            tone={e.status === 'SENT' ? 'green' : statusTone(e.status)}
+                            label={formatStatusLabel(e.status)}
+                          />
+                        </td>
                         <td className="px-4 py-3 font-mono-tabular text-[12px] text-[var(--text-muted)]">{formatDateTime(e.createdAt)}</td>
                       </tr>
                     ))}

@@ -20,10 +20,11 @@ Click-by-click guide tailored to your **Asgardeo Free Tier** organization (`invo
 4. **User Attributes** tab:
    - Ensure **`Email`** and **`Profile`** scopes are checked, and **Subject** is set to **User ID** (`userid`, Public).
    - Click **Update**.
-5. **Self-Registration & Mandatory Email Verification (Customer & Invitee Onboarding):**
-   - Go to **Login & Registration → User Onboarding → Self Registration**.
+5. **Self-Registration, Auto-Login & Mandatory Email Verification (Customer & Invitee Onboarding):**
+   - Go to **Flows → Self Registration** (or **Login & Registration → User Onboarding → Self Registration**).
    - Toggle **Self Registration = ON** so new business owners and invited teammates can create their own Asgardeo accounts from the sign-in screen.
-   - **CRITICAL — keep Account Verification (Email Verification) = ON!** *(Without email verification, an attacker could register another person's email address to hijack pending workspace invitations or local-dev bootstrap rules.)*
+   - **CRITICAL — keep Account Verification (Email Verification / OTP) = ON!** *(Without email verification, an attacker could register another person's email address to hijack pending workspace invitations or local-dev bootstrap rules.)*
+   - **CRITICAL — enable Auto Login after Self Registration** (click the gear icon on the Flow's **End** node / Self Registration settings → **Auto Login = ON** and click **Publish**). Always start sign-up via Invox's single **Continue to Sign In** button → Asgardeo's **Sign up** link so Asgardeo preserves `React frontend`'s `redirect_uri=http://localhost:5173/callback` instead of redirecting to `myaccount.asgardeo.io`.
 6. **Platform Super Admin Role & API Resource Scopes (2-Layer RBAC):**
    - Go to **API Resources → New API Resource**:
      - **Identifier:** `invox-platform-admin` · **Name:** `Invox Platform Admin API`
@@ -33,8 +34,8 @@ Click-by-click guide tailored to your **Asgardeo Free Tier** organization (`invo
    - Go to **User Management → Roles → New Role**:
      - **Name:** `InvoxSuperAdmin` (Audience: `Application` → `React frontend`, or `Organization`).
      - Attach permissions `invox:admin:read` and `invox:admin:manage`.
-     - Assign **only** Invox company platform operators to `InvoxSuperAdmin`.
-   - *(Note: Regular customer logins only request `openid profile email` and never see admin scopes. Operators elevate into `/admin` via the dedicated **Elevate Admin Session** / `/admin` sign-in flow.)*
+     - Assign **only** dedicated Invox company platform operator accounts to `InvoxSuperAdmin` (never mix with customer workspace accounts — `tenant-service` enforces strict separation of duties with `403 PLATFORM_OPERATOR_RESTRICTED`).
+   - *(Note: Regular customer logins only request `openid profile email` and never see admin scopes. When an `InvoxSuperAdmin` signs in through the same single **Continue to Sign In** button, `/callback` automatically runs a 1-shot SSO elevation into `/admin` with an anti-loop guard.)*
 7. Copy `frontend/.env.example` → `frontend/.env`.
 
 ---

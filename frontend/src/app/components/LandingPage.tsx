@@ -52,7 +52,7 @@ const PREVIEW_INVOICES = [
 const MINI_RAIL_ICONS = [LayoutDashboard, FileText, Users, Package, Settings]
 
 export function LandingPage() {
-  const { startSignIn, isAuthenticated, currentWorkspace } = useApp()
+  const { startSignIn, isAuthenticated, superAdminEligible, currentWorkspace } = useApp()
   const navigate = useNavigate()
   const rootRef = useRef<HTMLDivElement | null>(null)
   const heroDeckRef = useRef<HTMLDivElement | null>(null)
@@ -121,6 +121,10 @@ export function LandingPage() {
 
   const handlePrimaryCta = () => {
     if (isAuthenticated) {
+      if (superAdminEligible) {
+        navigate('/admin')
+        return
+      }
       navigate(currentWorkspace ? `/${currentWorkspace.slug}/dashboard` : '/register')
       return
     }

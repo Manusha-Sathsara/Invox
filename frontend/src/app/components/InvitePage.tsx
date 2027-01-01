@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { motion } from 'motion/react'
-import { Building2, Check, Mail, ArrowRight } from 'lucide-react'
+import { Building2, Check, Mail, ArrowRight, ShieldCheck, LogOut } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '../context/AppContext'
 import { tenantApi } from '../services/invoxApi'
@@ -28,7 +28,10 @@ export function InvitePage() {
   const navigate = useNavigate()
   const {
     isAuthenticated,
+    identityChecked,
+    superAdminEligible,
     startSignIn,
+    signOut,
     pendingInvites,
     refreshWorkspaces,
     refreshPendingInvites,
@@ -44,6 +47,12 @@ export function InvitePage() {
       sessionStorage.setItem('invox_pending_invite_token', token)
     }
   }, [token, isAuthenticated])
+
+  useEffect(() => {
+    if (isAuthenticated && identityChecked && superAdminEligible) {
+      sessionStorage.removeItem('invox_pending_invite_token')
+    }
+  }, [isAuthenticated, identityChecked, superAdminEligible])
 
   const handleAcceptToken = async () => {
     if (!token) return
@@ -136,6 +145,37 @@ export function InvitePage() {
                 Sign in to accept invitation
                 <ArrowRight size={15} strokeWidth={1.75} />
               </Button>
+            </>
+          ) : identityChecked && superAdminEligible ? (
+            <>
+              <div className="space-y-1.5">
+                <h1 className="text-[22px] tracking-[-0.025em] font-medium text-[#F5F4F0]">
+                  Platform operator account
+                </h1>
+                <p className="text-[14px] text-[#A19D96] leading-[1.55]">
+                  Platform Super Admin accounts are isolated from customer workspaces and cannot accept team invitations. Sign out and sign in with a customer account to join a workspace.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <Button
+                  variant="accent"
+                  size="lg"
+                  className="flex-1 rounded-full"
+                  onClick={() => navigate('/admin', { replace: true })}
+                >
+                  <ShieldCheck size={15} strokeWidth={1.75} />
+                  Open Platform Admin
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  className="rounded-full"
+                  onClick={signOut}
+                >
+                  <LogOut size={15} strokeWidth={1.6} />
+                  Sign out
+                </Button>
+              </div>
             </>
           ) : token ? (
             <>

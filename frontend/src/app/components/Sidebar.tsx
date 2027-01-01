@@ -16,7 +16,6 @@ import {
   Sun,
   LogOut,
   Search,
-  ShieldCheck,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { InvoxLogo } from './InvoxLogo'
@@ -55,7 +54,6 @@ export function Sidebar({
     currentUser,
     workspaces,
     currentWorkspace,
-    superAdminEligible,
     selectWorkspace,
     isDark,
     toggleDark,
@@ -284,30 +282,6 @@ export function Sidebar({
             </motion.span>
 
             <div className="space-y-1">
-              {superAdminEligible && (
-                <button
-                  onClick={() => {
-                    navigate('/admin')
-                    onMobileClose()
-                  }}
-                  title={isRail ? 'Platform Admin' : undefined}
-                  className="group w-full h-9 rounded-[8px] flex items-center px-[15px] gap-3 text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors duration-200 cursor-pointer overflow-hidden"
-                >
-                  <ShieldCheck
-                    size={16}
-                    strokeWidth={1.6}
-                    className="flex-shrink-0 text-[var(--accent)]"
-                  />
-                  <motion.span
-                    animate={{ opacity: isRail ? 0 : 1, x: isRail ? -6 : 0 }}
-                    transition={LABEL_TRANSITION}
-                    className="text-[13.5px] font-medium whitespace-nowrap"
-                  >
-                    Platform Admin
-                  </motion.span>
-                </button>
-              )}
-
               <button
                 onClick={() => goTo('settings')}
                 title={isRail ? 'Settings' : undefined}

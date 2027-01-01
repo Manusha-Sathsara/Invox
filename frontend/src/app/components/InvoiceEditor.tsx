@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { ArrowLeft, Download, Plus, Save, Send, Trash2 } from 'lucide-react'
+import { ArrowLeft, Download, Mail, Plus, Save, Send, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '../context/AppContext'
 import {
   customerApi,
   generateAndDownloadInvoicePdf,
   invoiceApi,
+  pdfApi,
   productApi,
 } from '../services/invoxApi'
-import { formatDate, formatMoney } from '../lib/format'
+import { formatDate, formatMoney, newIdempotencyKey } from '../lib/format'
 import type { Customer, Invoice, InvoiceItem, Product } from '../types'
 import {
   Button,
@@ -37,6 +38,7 @@ export function InvoiceEditor() {
   const [existing, setExisting] = useState<Invoice | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [sendingEmail, setSendingEmail] = useState(false)
 
   const [customerId, setCustomerId] = useState('')
   const [issueDate, setIssueDate] = useState(() => new Date().toISOString().slice(0, 10))
@@ -194,11 +196,49 @@ export function InvoiceEditor() {
     try {
       const issued = await invoiceApi.issue(draft.id)
       setExisting(issued)
-      toast.success(`Issued ${issued.invoiceNumber}`)
+      if (issued.customerEmail) {
+        try {
+          await pdfApi.sendInvoiceIssuedEmail(
+            {
+              invoiceId: issued.id,
+              customerEmail: issued.customerEmail,
+              workspaceName: currentWorkspace.name,
+              attachPdf: true,
+            },
+            `invoice-issued:${issued.id}`
+          )
+          toast.success(`Issued ${issued.invoiceNumber} · Email & PDF queued for ${issued.customerEmail}`)
+        } catch {
+          toast.warning(`Issued ${issued.invoiceNumber}, but email failed to queue — use Resend email to retry`)
+        }
+      } else {
+        toast.success(`Issued ${issued.invoiceNumber} (no customer email on file)`)
+      }
     } catch (err: any) {
       toast.error(err?.message || 'Could not issue invoice')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleSendEmail = async () => {
+    if (!existing || !existing.customerEmail || sendingEmail) return
+    setSendingEmail(true)
+    try {
+      await pdfApi.sendInvoiceIssuedEmail(
+        {
+          invoiceId: existing.id,
+          customerEmail: existing.customerEmail,
+          workspaceName: currentWorkspace.name,
+          attachPdf: true,
+        },
+        `invoice-resend:${existing.id}:${newIdempotencyKey()}`
+      )
+      toast.success(`Invoice email & PDF queued for ${existing.customerEmail}`)
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not queue invoice email')
+    } finally {
+      setSendingEmail(false)
     }
   }
 
@@ -239,6 +279,18 @@ export function InvoiceEditor() {
         </div>
 
         <div className="flex items-center gap-2">
+          {existing && existing.status !== 'DRAFT' && existing.status !== 'VOID' && can('invoices:issue') && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={sendingEmail || !existing.customerEmail}
+              title={!existing.customerEmail ? 'Customer has no email address' : 'Send invoice HTML email with PDF attached'}
+              onClick={handleSendEmail}
+            >
+              <Mail size={14} strokeWidth={1.5} />
+              {sendingEmail ? 'Queuing…' : 'Resend email'}
+            </Button>
+          )}
           {existing && can('pdf:download') && (
             <Button variant="secondary" size="sm" onClick={handlePdf}>
               <Download size={14} strokeWidth={1.5} />

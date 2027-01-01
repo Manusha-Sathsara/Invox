@@ -23,16 +23,29 @@ const LOGIN_WIRE: ElectricWireSpec[] = [
 ]
 
 export function LoginPage() {
-  const { startSignIn, isAuthenticated, currentWorkspace, authLoading } = useApp()
+  const {
+    startSignIn,
+    isAuthenticated,
+    identityChecked,
+    superAdminEligible,
+    currentWorkspace,
+    pendingInvites,
+    authLoading,
+  } = useApp()
   const navigate = useNavigate()
 
   useEffect(() => {
-    if (isAuthenticated) {
-      navigate(currentWorkspace ? `/${currentWorkspace.slug}/dashboard` : '/register', {
-        replace: true,
-      })
+    if (!isAuthenticated || !identityChecked) return
+    if (superAdminEligible) {
+      navigate('/admin', { replace: true })
+    } else if (currentWorkspace) {
+      navigate(`/${currentWorkspace.slug}/dashboard`, { replace: true })
+    } else if (pendingInvites.length > 0) {
+      navigate('/invite', { replace: true })
+    } else {
+      navigate('/register', { replace: true })
     }
-  }, [isAuthenticated, currentWorkspace, navigate])
+  }, [isAuthenticated, identityChecked, superAdminEligible, currentWorkspace, pendingInvites.length, navigate])
 
   return (
     <div className="dark relative min-h-screen bg-[#070709] text-[#F5F4F0] grid grid-cols-1 lg:grid-cols-12 overflow-hidden">

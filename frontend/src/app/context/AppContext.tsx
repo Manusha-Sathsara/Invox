@@ -16,11 +16,20 @@ import { initialsOf } from '../lib/format'
 import {
   roleHasPermission,
   type AppUser,
+  type IdentityProfile,
   type InvitationResponse,
   type InvoxPermission,
   type WorkspaceRole,
   type WorkspaceSummary,
 } from '../types'
+
+export const ADMIN_AUTO_ELEVATE_KEY = 'invox_admin_auto_elevate_attempted'
+
+export interface CompleteSignInResult {
+  workspaces: WorkspaceSummary[]
+  pendingInvites: InvitationResponse[]
+  identity: IdentityProfile | null
+}
 
 interface AppContextValue {
   isDark: boolean
@@ -48,11 +57,11 @@ interface AppContextValue {
   can: (permission: InvoxPermission) => boolean
   startSignIn: () => Promise<void>
   startAdminSignIn: () => Promise<void>
-  completeSignIn: (payload: { accessToken: string; idToken?: string }) => Promise<WorkspaceSummary[]>
+  completeSignIn: (payload: { accessToken: string; idToken?: string }) => Promise<CompleteSignInResult>
   signOut: () => void
-  refreshIdentity: () => Promise<void>
+  refreshIdentity: () => Promise<IdentityProfile | null>
   refreshWorkspaces: () => Promise<WorkspaceSummary[]>
-  refreshPendingInvites: () => Promise<void>
+  refreshPendingInvites: () => Promise<InvitationResponse[]>
   selectWorkspace: (slug: string) => Promise<boolean>
 }
 
@@ -304,19 +313,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     })
   }, [getAccessToken, getWorkspaceToken, mintWorkspaceToken])
 
-  const refreshIdentity = useCallback(async () => {
+  const refreshIdentity = useCallback(async (): Promise<IdentityProfile | null> => {
     if (!sessionStorage.getItem(ACCESS_TOKEN_KEY)) {
       setSuperAdminEligible(false)
       setSuperAdminActive(false)
       setIdentityError(false)
       setIdentityChecked(true)
-      return
+      return null
     }
     setIdentityError(false)
     try {
       const profile = await tenantApi.getMe()
-      setSuperAdminEligible(Boolean(profile?.superAdminEligible))
-      setSuperAdminActive(Boolean(profile?.superAdminActive))
+      const eligible = Boolean(profile?.superAdminEligible)
+      const active = Boolean(profile?.superAdminActive)
+      setSuperAdminEligible(eligible)
+      setSuperAdminActive(active)
+      if (active) {
+        sessionStorage.removeItem(ADMIN_AUTO_ELEVATE_KEY)
+      }
+      return profile
     } catch (err: any) {
       setSuperAdminEligible(false)
       setSuperAdminActive(false)
@@ -332,6 +347,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } else {
         setIdentityError(true)
       }
+      return null
     } finally {
       setIdentityChecked(true)
     }
@@ -342,13 +358,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void refreshIdentity()
   }, [refreshIdentity])
 
-  const refreshPendingInvites = useCallback(async () => {
-    if (!sessionStorage.getItem(ACCESS_TOKEN_KEY)) return
+  const refreshPendingInvites = useCallback(async (): Promise<InvitationResponse[]> => {
+    if (!sessionStorage.getItem(ACCESS_TOKEN_KEY)) return []
     try {
       const list = await tenantApi.getMyInvitations()
-      setPendingInvites(Array.isArray(list) ? list : [])
+      const safe = Array.isArray(list) ? list : []
+      setPendingInvites(safe)
+      return safe
     } catch {
-      // Gateway may be offline or user not authenticated yet
+      return []
     }
   }, [])
 
@@ -433,14 +451,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
   )
 
   useEffect(() => {
-    if (isAuthenticated) {
-      refreshIdentity()
-      refreshWorkspaces()
-      refreshPendingInvites()
-    } else {
+    if (!isAuthenticated) {
       setSuperAdminEligible(false)
       setSuperAdminActive(false)
       setIdentityChecked(true)
+      return
+    }
+    let cancelled = false
+    setIdentityChecked(false)
+    void refreshIdentity().then((profile) => {
+      if (cancelled) return
+      if (profile?.superAdminEligible) {
+        workspacesRef.current = []
+        currentSlugRef.current = null
+        setWorkspaces([])
+        setCurrentWorkspace(null)
+        setPendingInvites([])
+        return
+      }
+      void refreshWorkspaces()
+      void refreshPendingInvites()
+    })
+    return () => {
+      cancelled = true
     }
   }, [isAuthenticated, refreshIdentity, refreshWorkspaces, refreshPendingInvites])
 
@@ -478,6 +511,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       sessionStorage.setItem('pkce_verifier', verifier)
       sessionStorage.setItem('oauth_state', state)
       sessionStorage.removeItem('invox_post_login_redirect')
+      sessionStorage.removeItem(ADMIN_AUTO_ELEVATE_KEY)
       const params = new URLSearchParams({
         client_id: asgardeoConfig.clientId,
         response_type: 'code',
@@ -517,7 +551,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const completeSignIn = useCallback(
-    async ({ accessToken, idToken }: { accessToken: string; idToken?: string }) => {
+    async ({ accessToken, idToken }: { accessToken: string; idToken?: string }): Promise<CompleteSignInResult> => {
       sessionStorage.setItem(ACCESS_TOKEN_KEY, accessToken)
       if (idToken) sessionStorage.setItem(ID_TOKEN_KEY, idToken)
       sessionStorage.setItem(AUTH_FLAG_KEY, 'true')
@@ -527,12 +561,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setCurrentUser(user)
       setIdentityChecked(false)
       setIsAuthenticated(true)
-      const [loadedWorkspaces] = await Promise.all([
+
+      const identity = await refreshIdentity()
+      if (identity?.superAdminEligible) {
+        workspacesRef.current = []
+        currentSlugRef.current = null
+        setWorkspaces([])
+        setCurrentWorkspace(null)
+        setPendingInvites([])
+        return { workspaces: [], pendingInvites: [], identity }
+      }
+
+      const [loadedWorkspaces, loadedInvites] = await Promise.all([
         refreshWorkspaces(),
         refreshPendingInvites(),
-        refreshIdentity(),
       ])
-      return loadedWorkspaces
+      return { workspaces: loadedWorkspaces, pendingInvites: loadedInvites, identity }
     },
     [refreshWorkspaces, refreshPendingInvites, refreshIdentity]
   )
@@ -551,6 +595,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setPendingInvites([])
     currentSlugRef.current = null
     clearStoredAuth()
+    sessionStorage.removeItem(ADMIN_AUTO_ELEVATE_KEY)
     sessionStorage.clear()
     if (idTokenHint) {
       const logoutParams = new URLSearchParams({

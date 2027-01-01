@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { AlertCircle, Check, Loader2 } from 'lucide-react'
 import { asgardeoConfig } from '../config/asgardeoConfig'
-import { useApp } from '../context/AppContext'
+import { ADMIN_AUTO_ELEVATE_KEY, useApp } from '../context/AppContext'
 import { InvoxLogo } from './InvoxLogo'
 import { Button } from './UiPrimitives'
 import { AmbientBackdrop } from './motion/AmbientBackdrop'
@@ -62,7 +62,7 @@ function exchangeAuthorizationCode(
 export function AuthCallback() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const { completeSignIn } = useApp()
+  const { completeSignIn, startAdminSignIn } = useApp()
   const [stepIdx, setStepIdx] = useState(0)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -83,7 +83,7 @@ export function AuthCallback() {
 
         if (!active) return
         setStepIdx(1)
-        const workspaces = await completeSignIn({
+        const { workspaces, pendingInvites, identity } = await completeSignIn({
           accessToken: tokenData.access_token,
           idToken: tokenData.id_token,
         })
@@ -94,9 +94,27 @@ export function AuthCallback() {
         if (!active) return
         setStepIdx(2)
 
-        // Read & clear post-login redirect immediately; strictly allowlist '/admin' to prevent open redirects.
+        // Read & clear post-login redirect immediately; strictly allowlist '/admin'.
         const postLoginRedirect = sessionStorage.getItem('invox_post_login_redirect')
         sessionStorage.removeItem('invox_post_login_redirect')
+
+        // Strict operator routing: Platform Super Admins go directly to /admin (never customer workspaces).
+        if (identity?.superAdminEligible) {
+          if (identity.superAdminActive) {
+            sessionStorage.removeItem(ADMIN_AUTO_ELEVATE_KEY)
+            navigate('/admin', { replace: true })
+            return
+          }
+          // 1-shot silent SSO scope elevation via active Asgardeo session; anti-loop guard stops infinite bounces.
+          if (sessionStorage.getItem(ADMIN_AUTO_ELEVATE_KEY) !== '1') {
+            sessionStorage.setItem(ADMIN_AUTO_ELEVATE_KEY, '1')
+            await startAdminSignIn()
+            return
+          }
+          navigate('/admin', { replace: true })
+          return
+        }
+
         if (postLoginRedirect === '/admin') {
           navigate('/admin', { replace: true })
           return
@@ -110,6 +128,8 @@ export function AuthCallback() {
 
         if (workspaces.length > 0) {
           navigate(`/${workspaces[0].slug}/dashboard`, { replace: true })
+        } else if (pendingInvites.length > 0) {
+          navigate('/invite', { replace: true })
         } else {
           navigate('/register', { replace: true })
         }

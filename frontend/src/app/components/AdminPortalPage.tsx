@@ -74,6 +74,7 @@ export function AdminPortalPage() {
     currentUser,
     currentWorkspace,
     workspaces,
+    startSignIn,
     startAdminSignIn,
     signOut,
   } = useApp()
@@ -255,7 +256,7 @@ export function AdminPortalPage() {
     }
   }
 
-  // State 1: Unauthenticated -> Dedicated Platform Admin Sign In
+  // State 1: Unauthenticated -> Unified Invox Sign In (no post-login redirect: operators auto-elevate to /admin, regular users flow to their workspace)
   if (!isAuthenticated) {
     return (
       <div className="relative min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] px-4 overflow-hidden">
@@ -272,12 +273,12 @@ export function AdminPortalPage() {
               Invox Platform Admin
             </h1>
             <p className="text-[13px] text-[var(--text-secondary)] leading-[1.55]">
-              Sign in with an authorized platform operator account to monitor workspaces and platform audit logs.
+              Sign in with your Invox account. Authorized platform operators are routed directly into Platform Operations.
             </p>
           </div>
           <div className="flex flex-col gap-2">
-            <Button variant="accent" size="lg" className="w-full rounded-full" onClick={startAdminSignIn}>
-              Sign in as Platform Admin
+            <Button variant="accent" size="lg" className="w-full rounded-full" onClick={startSignIn}>
+              Continue to Sign In
             </Button>
             <Button variant="ghost" className="w-full rounded-full" onClick={() => navigate('/')}>
               Return home
@@ -328,9 +329,9 @@ export function AdminPortalPage() {
               <RefreshCw size={14} strokeWidth={1.6} />
               Retry verification
             </Button>
-            <Button variant="ghost" className="w-full sm:w-auto rounded-full" onClick={() => navigate(workspaceReturnPath)}>
-              <ArrowLeft size={14} strokeWidth={1.6} />
-              Back to Workspace
+            <Button variant="ghost" className="w-full sm:w-auto rounded-full" onClick={signOut}>
+              <LogOut size={14} strokeWidth={1.6} />
+              Sign out
             </Button>
           </div>
         </SpotlightCard>
@@ -393,9 +394,9 @@ export function AdminPortalPage() {
               <ShieldCheck size={15} strokeWidth={1.7} />
               Elevate Admin Session
             </Button>
-            <Button variant="ghost" className="w-full rounded-full" onClick={() => navigate(workspaceReturnPath)}>
-              <ArrowLeft size={14} strokeWidth={1.6} />
-              Back to Workspace
+            <Button variant="ghost" className="w-full rounded-full" onClick={signOut}>
+              <LogOut size={14} strokeWidth={1.6} />
+              Sign out
             </Button>
           </div>
         </SpotlightCard>
@@ -424,15 +425,6 @@ export function AdminPortalPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => navigate(workspaceReturnPath)}
-            >
-              <ArrowLeft size={14} strokeWidth={1.6} />
-              <span className="hidden sm:inline">Back to Workspace</span>
-            </Button>
-
             <button
               onClick={toggleDark}
               className="w-8 h-8 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-raised)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"

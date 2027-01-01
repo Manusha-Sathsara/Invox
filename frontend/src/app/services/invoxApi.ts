@@ -424,11 +424,14 @@ export const pdfApi = {
     link.remove()
     setTimeout(() => URL.revokeObjectURL(url), 5000)
   },
-  listDlq: () =>
-    apiRequest<PdfJob[]>({
+  listDlq: async (): Promise<PdfJob[]> => {
+    const raw = await apiRequest<PdfJob[] | PageResponse<PdfJob>>({
       service: 'notifications',
       path: '/pdf-jobs/dlq',
-    }),
+    })
+    if (Array.isArray(raw)) return raw
+    return Array.isArray(raw?.content) ? raw.content : []
+  },
   retryDlq: (jobId: string) =>
     apiRequest<PdfJob>({
       service: 'notifications',
@@ -440,20 +443,21 @@ export const pdfApi = {
       service: 'notifications',
       path: `/emails${toQueryString(params || {})}`,
     }),
-  sendInvoiceIssuedEmail: (payload: {
-    invoiceId: string
-    recipientEmail: string
-    invoiceNumber: string
-    customerName: string
-    totalAmount: number
-    currency: string
-    dueDate: string
-  }) =>
-    apiRequest<void>({
+  sendInvoiceIssuedEmail: (
+    payload: {
+      invoiceId: string
+      customerEmail?: string
+      workspaceName?: string
+      attachPdf?: boolean
+    },
+    idempotencyKey?: string
+  ) =>
+    apiRequest<EmailLogEntry>({
       service: 'notifications',
       path: '/emails/invoice-issued',
       method: 'POST',
-      body: JSON.stringify(payload),
+      idempotencyKey,
+      body: JSON.stringify({ attachPdf: true, ...payload }),
     }),
 }
 

@@ -34,6 +34,8 @@ export function AppLayout() {
   const {
     isDark,
     isAuthenticated,
+    identityChecked,
+    superAdminEligible,
     currentUser,
     workspaces,
     workspacesLoading,
@@ -66,6 +68,13 @@ export function AppLayout() {
     }
   }, [isAuthenticated, isUnknownUnauthRoute, navigate])
 
+  // Strict operator isolation: Platform Super Admins live exclusively in /admin
+  useEffect(() => {
+    if (isAuthenticated && identityChecked && superAdminEligible) {
+      navigate('/admin', { replace: true })
+    }
+  }, [isAuthenticated, identityChecked, superAdminEligible, navigate])
+
   useEffect(() => {
     if (!isAuthenticated || workspaces.length === 0 || !tenantSlug) return
     const match = workspaces.find((w) => w.slug.toLowerCase() === tenantSlug.toLowerCase())
@@ -88,6 +97,7 @@ export function AppLayout() {
   }
 
   if (!isAuthenticated) return null
+  if (!identityChecked || superAdminEligible) return null
 
   const handleAcceptInvite = async (invitationId: string) => {
     setInviteBusyId(invitationId)

@@ -362,6 +362,8 @@ export interface EmailLogEntry {
   status: string
   attempts: number
   lastError?: string | null
+  hasAttachment?: boolean
+  attachmentFilename?: string | null
   createdAt: string
   updatedAt: string
 }
