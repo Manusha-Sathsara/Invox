@@ -29,7 +29,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Runtime stage: unprivileged Nginx (UID 101), read-only rootfs ready (/tmp writable)
 # ---------------------------------------------------------------------------
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS runtime
 
 COPY --chown=101:101 nginx.conf /etc/nginx/nginx.conf
 COPY --from=builder --chown=101:101 /app/dist /usr/share/nginx/html
