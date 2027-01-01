@@ -126,7 +126,7 @@ if [ -n "${ASGARDEO_ORG}" ]; then
         KM_PAYLOAD=$(jq -n --arg org "${ASGARDEO_ORG}" '{
             name: "Asgardeo",
             displayName: "Asgardeo",
-            type: "Custom",
+            type: "Asgardeo",
             description: "Asgardeo Free Tier OIDC Out-of-Band Key Manager",
             wellKnownEndpoint: ("https://api.asgardeo.io/t/" + $org + "/oauth2/token/.well-known/openid-configuration"),
             issuer: ("https://api.asgardeo.io/t/" + $org + "/oauth2/token"),
