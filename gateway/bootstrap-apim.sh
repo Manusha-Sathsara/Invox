@@ -1,0 +1,306 @@
+#!/usr/bin/env sh
+# Idempotent POSIX bootstrapper for WSO2 APIM 4.7.0 (Docker Compose & Azure Container Apps).
+# Waits for management port 9443, configures Asgardeo Out-of-Band Key Manager, creates/maps
+# InvoxWebApp, rewrites OpenAPI backend URLs dynamically for the target environment, and
+# imports, deploys, publishes, and subscribes all 8 Invox APIs.
+set -eu
+
+APIM_BASE_URL="${APIM_BASE_URL:-https://127.0.0.1:9443}"
+APIS_DIR="${INVOX_APIS_DIR:-/home/wso2carbon/invox-apis}"
+APP_NAME="${INVOX_APP_NAME:-InvoxWebApp}"
+GATEWAY_VHOST="${GATEWAY_VHOST:-localhost}"
+GATEWAY_ENV="${GATEWAY_ENV:-Default}"
+SUBSCRIPTION_POLICY="${SUBSCRIPTION_POLICY:-Unlimited}"
+ASGARDEO_ORG="${ASGARDEO_ORG:-invox}"
+ASGARDEO_CLIENT_ID="${ASGARDEO_CLIENT_ID:-}"
+
+# Target backend base URLs (Docker Compose DNS or Azure Container Apps internal FQDNs)
+TENANT_BACKEND_URL="${TENANT_BACKEND_URL:-http://tenant-service:8081}"
+CUSTOMER_BACKEND_URL="${CUSTOMER_BACKEND_URL:-http://customer-service:8082}"
+PRODUCT_BACKEND_URL="${PRODUCT_BACKEND_URL:-http://product-service:8083}"
+INVOICE_BACKEND_URL="${INVOICE_BACKEND_URL:-http://invoice-service:8084}"
+PAYMENT_BACKEND_URL="${PAYMENT_BACKEND_URL:-http://payment-service:8085}"
+NOTIFICATION_BACKEND_URL="${NOTIFICATION_BACKEND_URL:-http://notification-pdf-service:8086}"
+
+WSO2_USER="${WSO2_ADMIN_USER:-}"
+WSO2_PASS="${WSO2_ADMIN_PASSWORD:-}"
+if [ -z "${WSO2_USER}" ] || [ -z "${WSO2_PASS}" ]; then
+    echo "ERROR: WSO2_ADMIN_USER and WSO2_ADMIN_PASSWORD must be provided via environment/secrets." >&2
+    exit 1
+fi
+
+CURL_TLS=""
+if [ "${ALLOW_SELF_SIGNED:-true}" = "true" ]; then
+    CURL_TLS="-k"
+fi
+
+echo "[invox-bootstrap] Waiting for WSO2 APIM management endpoint (${APIM_BASE_URL})..."
+attempt=0
+max_attempts=48
+while [ "${attempt}" -lt "${max_attempts}" ]; do
+    code=$(curl -sS ${CURL_TLS} -o /dev/null -w "%{http_code}" "${APIM_BASE_URL}/services/Version" 2>/dev/null || echo "000")
+    if [ "${code}" = "200" ] || [ "${code}" = "401" ] || [ "${code}" = "302" ]; then
+        break
+    fi
+    attempt=$((attempt + 1))
+    sleep 5
+done
+
+if [ "${attempt}" -ge "${max_attempts}" ]; then
+    echo "[invox-bootstrap] ERROR: Timed out waiting for WSO2 APIM on ${APIM_BASE_URL}" >&2
+    exit 1
+fi
+sleep 5
+
+# 1. Dynamic Client Registration (DCR) + OAuth2 management token
+BASIC_AUTH=$(printf '%s:%s' "${WSO2_USER}" "${WSO2_PASS}" | base64 | tr -d '\n')
+DCR_BODY=$(jq -n --arg owner "${WSO2_USER}" '{
+    callbackUrl: "https://localhost",
+    clientName: "invox_apim_bootstrap",
+    owner: $owner,
+    grantType: "client_credentials password refresh_token",
+    saasApp: true
+}')
+
+DCR_RESP=$(curl -sS ${CURL_TLS} -X POST \
+    -H "Authorization: Basic ${BASIC_AUTH}" \
+    -H "Content-Type: application/json" \
+    -d "${DCR_BODY}" \
+    "${APIM_BASE_URL}/client-registration/v0.17/register")
+
+CLIENT_ID=$(printf '%s' "${DCR_RESP}" | jq -r '.clientId // empty')
+CLIENT_SECRET=$(printf '%s' "${DCR_RESP}" | jq -r '.clientSecret // empty')
+if [ -z "${CLIENT_ID}" ] || [ -z "${CLIENT_SECRET}" ]; then
+    echo "[invox-bootstrap] ERROR: DCR failed: ${DCR_RESP}" >&2
+    exit 1
+fi
+
+CLIENT_BASIC=$(printf '%s:%s' "${CLIENT_ID}" "${CLIENT_SECRET}" | base64 | tr -d '\n')
+SCOPES="apim:api_view apim:api_create apim:api_publish apim:subscribe apim:app_manage apim:api_manage apim:admin"
+
+TOKEN_RESP=$(curl -sS ${CURL_TLS} -X POST \
+    -H "Authorization: Basic ${CLIENT_BASIC}" \
+    -H "Content-Type: application/x-www-form-urlencoded" \
+    --data-urlencode "grant_type=password" \
+    --data-urlencode "username=${WSO2_USER}" \
+    --data-urlencode "password=${WSO2_PASS}" \
+    --data-urlencode "scope=${SCOPES}" \
+    "${APIM_BASE_URL}/oauth2/token")
+
+ACCESS_TOKEN=$(printf '%s' "${TOKEN_RESP}" | jq -r '.access_token // empty')
+if [ -z "${ACCESS_TOKEN}" ]; then
+    echo "[invox-bootstrap] ERROR: Token issuance failed." >&2
+    exit 1
+fi
+
+# 2. Idempotently ensure Asgardeo Out-of-Band Key Manager exists
+if [ -n "${ASGARDEO_ORG}" ]; then
+    KM_LIST=$(curl -sS ${CURL_TLS} -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+        "${APIM_BASE_URL}/api/am/admin/v4/key-managers")
+    KM_EXISTS=$(printf '%s' "${KM_LIST}" | jq -r '.list[]? | select(.name == "Asgardeo") | .id' | head -n 1)
+    if [ -z "${KM_EXISTS}" ]; then
+        KM_PAYLOAD=$(jq -n --arg org "${ASGARDEO_ORG}" '{
+            name: "Asgardeo",
+            displayName: "Asgardeo",
+            type: "custom",
+            description: "Asgardeo Free Tier OIDC Out-of-Band Key Manager",
+            wellKnownEndpoint: ("https://api.asgardeo.io/t/" + $org + "/oauth2/token/.well-known/openid-configuration"),
+            issuer: ("https://api.asgardeo.io/t/" + $org + "/oauth2/token"),
+            certificates: {
+                type: "JWKS",
+                value: ("https://api.asgardeo.io/t/" + $org + "/oauth2/jwks")
+            },
+            enableTokenGeneration: false,
+            enableMapOAuthConsumerApps: true,
+            enableOAuthAppCreation: false,
+            enableTokenEncryption: false,
+            enableTokenHashing: false,
+            enabled: true,
+            availableGrantTypes: ["authorization_code", "refresh_token"]
+        }')
+        curl -sS ${CURL_TLS} -X POST \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "${KM_PAYLOAD}" \
+            "${APIM_BASE_URL}/api/am/admin/v4/key-managers" >/dev/null
+        echo "[invox-bootstrap] Created Key Manager: Asgardeo (org=${ASGARDEO_ORG})"
+    else
+        echo "[invox-bootstrap] Key Manager 'Asgardeo' already exists."
+    fi
+fi
+
+# 3. Rewrite OpenAPI backend URLs into /tmp/invox-apis and publish all 8 APIs
+WORK_DIR="/tmp/invox-apis-rendered"
+rm -rf "${WORK_DIR}"
+mkdir -p "${WORK_DIR}"
+
+EXISTING_APIS=$(curl -sS ${CURL_TLS} -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+    "${APIM_BASE_URL}/api/am/publisher/v4/apis?limit=100")
+
+PUBLISHED_IDS=""
+
+publish_api() {
+    api_name="$1"
+    yaml_file="$2"
+    api_context="$3"
+    backend_base="$4"
+    backend_suffix="$5"
+
+    backend_url="${backend_base%/}${backend_suffix}"
+    src_yaml="${APIS_DIR}/${yaml_file}"
+    dst_yaml="${WORK_DIR}/${yaml_file}"
+
+    # Rewrite localhost:808X servers[].url and any x-wso2-production-endpoints dynamically
+    sed -E \
+        -e "s|http://localhost:8081|${TENANT_BACKEND_URL%/}|g" \
+        -e "s|http://localhost:8082|${CUSTOMER_BACKEND_URL%/}|g" \
+        -e "s|http://localhost:8083|${PRODUCT_BACKEND_URL%/}|g" \
+        -e "s|http://localhost:8084|${INVOICE_BACKEND_URL%/}|g" \
+        -e "s|http://localhost:8085|${PAYMENT_BACKEND_URL%/}|g" \
+        -e "s|http://localhost:8086|${NOTIFICATION_BACKEND_URL%/}|g" \
+        "${src_yaml}" > "${dst_yaml}"
+
+    api_id=$(printf '%s' "${EXISTING_APIS}" | jq -r --arg n "${api_name}" --arg c "${api_context}" \
+        '.list[]? | select(.name == $n or .context == $c) | .id' | head -n 1)
+
+    if [ -z "${api_id}" ]; then
+        add_props=$(jq -n \
+            --arg name "${api_name}" \
+            --arg ctx "${api_context}" \
+            --arg policy "${SUBSCRIPTION_POLICY}" \
+            --arg backend "${backend_url}" '{
+                name: $name,
+                context: $ctx,
+                version: "1.0.0",
+                isDefaultVersion: true,
+                policies: [$policy],
+                keyManagers: ["all"],
+                securityScheme: ["oauth2", "oauth_basic_auth_api_key_mandatory"],
+                endpointConfig: {
+                    endpoint_type: "http",
+                    production_endpoints: { url: $backend },
+                    sandbox_endpoints: { url: $backend }
+                }
+            }')
+        props_file="${WORK_DIR}/${api_name}.props.json"
+        printf '%s' "${add_props}" > "${props_file}"
+
+        created=$(curl -sS ${CURL_TLS} -X POST \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -F "file=@${dst_yaml}" \
+            -F "additionalProperties=<${props_file}" \
+            "${APIM_BASE_URL}/api/am/publisher/v4/apis/import-openapi")
+        api_id=$(printf '%s' "${created}" | jq -r '.id // empty')
+        if [ -z "${api_id}" ]; then
+            echo "[invox-bootstrap] ERROR importing ${api_name}: ${created}" >&2
+            exit 1
+        fi
+        echo "[invox-bootstrap] Imported ${api_name} -> ${backend_url}"
+    else
+        echo "[invox-bootstrap] Exists ${api_name} (${api_id})"
+    fi
+
+    # Deploy revision if none deployed
+    revs=$(curl -sS ${CURL_TLS} -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+        "${APIM_BASE_URL}/api/am/publisher/v4/apis/${api_id}/revisions")
+    deployed=$(printf '%s' "${revs}" | jq -r '[.list[]? | select((.deploymentInfo | length) > 0)] | length')
+    if [ "${deployed:-0}" = "0" ]; then
+        rev_resp=$(curl -sS ${CURL_TLS} -X POST \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{"description":"Invox automated bootstrap revision"}' \
+            "${APIM_BASE_URL}/api/am/publisher/v4/apis/${api_id}/revisions")
+        rev_id=$(printf '%s' "${rev_resp}" | jq -r '.id // empty')
+        deploy_body=$(jq -n --arg env "${GATEWAY_ENV}" --arg vhost "${GATEWAY_VHOST}" \
+            '[{ name: $env, vhost: $vhost, displayOnDevportal: true }]')
+        curl -sS ${CURL_TLS} -X POST \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "${deploy_body}" \
+            "${APIM_BASE_URL}/api/am/publisher/v4/apis/${api_id}/deploy-revision?revisionId=${rev_id}" >/dev/null
+    fi
+
+    # Publish API if not yet PUBLISHED
+    detail=$(curl -sS ${CURL_TLS} -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+        "${APIM_BASE_URL}/api/am/publisher/v4/apis/${api_id}")
+    status=$(printf '%s' "${detail}" | jq -r '.lifeCycleStatus // empty')
+    if [ "${status}" != "PUBLISHED" ]; then
+        curl -sS ${CURL_TLS} -X POST \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            "${APIM_BASE_URL}/api/am/publisher/v4/apis/change-lifecycle?apiId=${api_id}&action=Publish" >/dev/null
+    fi
+
+    PUBLISHED_IDS="${PUBLISHED_IDS} ${api_id}"
+}
+
+publish_api "InvoxTenantAPI"       "tenant-api.yaml"       "/api/v1/tenants"       "${TENANT_BACKEND_URL}"       "/api/v1/tenants"
+publish_api "InvoxAdminAPI"        "admin-api.yaml"        "/api/v1/admin"         "${TENANT_BACKEND_URL}"       "/api/v1/admin"
+publish_api "InvoxCustomerAPI"     "customer-api.yaml"     "/api/v1/customers"     "${CUSTOMER_BACKEND_URL}"     "/api/v1/customers"
+publish_api "InvoxProductAPI"      "product-api.yaml"      "/api/v1/products"      "${PRODUCT_BACKEND_URL}"      "/api/v1/products"
+publish_api "InvoxInvoiceAPI"      "invoice-api.yaml"      "/api/v1/invoices"      "${INVOICE_BACKEND_URL}"      "/api/v1/invoices"
+publish_api "InvoxPaymentAPI"      "payment-api.yaml"      "/api/v1/payments"      "${PAYMENT_BACKEND_URL}"      "/api/v1/payments"
+publish_api "InvoxInvoicePdfAPI"   "invoice-pdf-api.yaml"  "/api/v1/invoice-pdf"   "${NOTIFICATION_BACKEND_URL}" "/api/v1/invoices"
+publish_api "InvoxNotificationAPI" "notification-api.yaml" "/api/v1/notifications" "${NOTIFICATION_BACKEND_URL}" "/api/v1/notifications"
+
+# 4. Ensure DevPortal application exists, map Asgardeo SPA consumer key, and subscribe all 8 APIs
+APPS_RESP=$(curl -sS ${CURL_TLS} -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+    "${APIM_BASE_URL}/api/am/devportal/v3/applications?query=${APP_NAME}")
+APP_ID=$(printf '%s' "${APPS_RESP}" | jq -r --arg n "${APP_NAME}" '.list[]? | select(.name == $n) | .applicationId' | head -n 1)
+
+if [ -z "${APP_ID}" ]; then
+    APP_BODY=$(jq -n --arg name "${APP_NAME}" '{
+        name: $name,
+        throttlingPolicy: "Unlimited",
+        description: "Invox React SPA Out-of-Band application",
+        tokenType: "JWT"
+    }')
+    APP_CREATED=$(curl -sS ${CURL_TLS} -X POST \
+        -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d "${APP_BODY}" \
+        "${APIM_BASE_URL}/api/am/devportal/v3/applications")
+    APP_ID=$(printf '%s' "${APP_CREATED}" | jq -r '.applicationId // empty')
+    echo "[invox-bootstrap] Created DevPortal application '${APP_NAME}' (${APP_ID})"
+fi
+
+if [ -n "${ASGARDEO_CLIENT_ID}" ] && [ -n "${APP_ID}" ]; then
+    EXISTING_KEYS=$(curl -sS ${CURL_TLS} -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+        "${APIM_BASE_URL}/api/am/devportal/v3/applications/${APP_ID}/oauth-keys")
+    HAS_KEY=$(printf '%s' "${EXISTING_KEYS}" | jq -r --arg ck "${ASGARDEO_CLIENT_ID}" \
+        '.list[]? | select(.consumerKey == $ck) | .keyMappingId' | head -n 1)
+    if [ -z "${HAS_KEY}" ]; then
+        MAP_BODY=$(jq -n --arg ck "${ASGARDEO_CLIENT_ID}" '{
+            consumerKey: $ck,
+            consumerSecret: "",
+            keyManager: "Asgardeo",
+            keyType: "PRODUCTION"
+        }')
+        curl -sS ${CURL_TLS} -X POST \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "${MAP_BODY}" \
+            "${APIM_BASE_URL}/api/am/devportal/v3/applications/${APP_ID}/map-keys" >/dev/null
+        echo "[invox-bootstrap] Mapped Asgardeo SPA client ID to ${APP_NAME}."
+    fi
+fi
+
+SUBS_RESP=$(curl -sS ${CURL_TLS} -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+    "${APIM_BASE_URL}/api/am/devportal/v3/subscriptions?applicationId=${APP_ID}&limit=100")
+
+for api_id in ${PUBLISHED_IDS}; do
+    already=$(printf '%s' "${SUBS_RESP}" | jq -r --arg id "${api_id}" '.list[]? | select(.apiId == $id) | .subscriptionId' | head -n 1)
+    if [ -z "${already}" ]; then
+        sub_body=$(jq -n --arg app "${APP_ID}" --arg api "${api_id}" --arg pol "${SUBSCRIPTION_POLICY}" '{
+            applicationId: $app,
+            apiId: $api,
+            throttlingPolicy: $pol
+        }')
+        curl -sS ${CURL_TLS} -X POST \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "${sub_body}" \
+            "${APIM_BASE_URL}/api/am/devportal/v3/subscriptions" >/dev/null
+    fi
+done
+
+echo "[invox-bootstrap] All 8 Invox APIs imported, deployed, published, and subscribed cleanly."

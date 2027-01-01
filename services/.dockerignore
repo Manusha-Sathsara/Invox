@@ -1,0 +1,10 @@
+**/target/
+.mvn/timing.properties
+.mvn/wrapper/maven-wrapper.jar
+*.log
+.env
+.env.*
+.idea/
+*.iml
+.git/
+.DS_Store

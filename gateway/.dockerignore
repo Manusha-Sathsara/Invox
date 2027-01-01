@@ -1,0 +1,9 @@
+certs/*
+!certs/.gitkeep
+*.pem
+*.crt
+*.jks
+*.p12
+*.key
+*.log
+.DS_Store
