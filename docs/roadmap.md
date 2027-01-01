@@ -33,27 +33,30 @@ Invox follows a 6-phase consolidation, security-hardening, UI redesign, and clou
 
 ---
 
-## Phase 3: Asgardeo Free + WSO2 APIM 4.7.0 Integration (Config & Guides Ready 🟡)
+## Phase 3: Asgardeo Free + WSO2 APIM 4.7.0 Integration (Complete ✅)
 - [x] Fix `@asgardeo/react` `0.25.x` configuration (`clientId`, `afterSignInUrl`, `afterSignOutUrl`, `https://api.asgardeo.io/t/invox`, presentation scopes `openid`, `profile`, `email` only; removed `as any` shim and `pixelaura` default).
-- [x] Create hardened `gateway/deployment.toml.template` (`encoding = "base64url"`, locked CORS + `X-Workspace-Token`/`Idempotency-Key`/`X-Correlation-Id`/`If-None-Match`, `[[apim.jwt.issuer]]` JWKS).
-- [x] Author 6 OpenAPI 3.0 specs under `gateway/apis/` matching Phase 2 endpoints (with `/api/v1/invoice-pdf` separated from `/api/v1/invoices`).
-- [x] Add `scripts/export-apim-cert.ps1`, `scripts/generate-workspace-keys.ps1`, `scripts/smoke-test-gateway.ps1` + `.gitignore` rules protecting `gateway/certs/`.
-- [x] Author step-by-step [setup-asgardeo-and-apim.md](setup-asgardeo-and-apim.md) tailored to the `invox` org and `D:\dev\wso2am-4.7.0`.
-- [ ] Manual live step: rotate legacy `pixelaura` M2M secret, switch `React frontend` Access Token Type → **`JWT`**, apply `deployment.toml`, run `smoke-test-gateway.ps1`, and smoke-test live PostgreSQL (`V1__init.sql` × 6, `customer-service` untyped-null search, `SKIP LOCKED`, `ON CONFLICT ... RETURNING`, `reset-environment.ps1`).
+- [x] Create hardened `gateway/deployment.toml.template` (`encoding = "base64url"`, `APIMgtGatewayUrlSafeJWTGeneratorImpl`, locked CORS + `X-Workspace-Token`/`Idempotency-Key`/`X-Correlation-Id`/`If-None-Match`).
+- [x] Author 8 OpenAPI 3.0 specs under `gateway/apis/` (`tenant`, `admin`, `customer`, `product`, `invoice`, `payment`, `invoice-pdf`, `notification`).
+- [x] Add `scripts/export-apim-cert.ps1`, `scripts/generate-workspace-keys.ps1`, `scripts/publish-apim-apis.ps1`, `scripts/smoke-test-gateway.ps1` + `.gitignore` rules protecting `gateway/certs/`.
+- [x] Author step-by-step [setup-asgardeo-and-apim.md](setup-asgardeo-and-apim.md) tailored to the `invox` org and WSO2 APIM 4.7.0.
+- [x] Live verified end-to-end: Asgardeo `invox` SPA (`JWT` access tokens, `InvoxSuperAdmin` role + `invox:admin:read` / `invox:admin:manage` scopes, self-registration + Gmail SMTP) → WSO2 APIM 4.7.0 Out-of-Band Key Manager (`8` published APIs subscribed to `InvoxWebApp`) → all 6 Spring Boot services on live PostgreSQL 18.3 (`smoke-test-gateway.ps1` 8/8 PASS).
 
 ---
 
-## Phase 4: Frontend Unslop Redesign & Live Wiring (Complete ✅)
-- Removed 83 unused Figma Make packages (`@mui/*`, `@emotion/*`, `react-slick`, `react-dnd`, etc.) and 48 unused `ui/` files; CSS dropped `160.95 kB → 37.91 kB` (`7.56 kB` gzip); enabled strict `tsconfig.json` (`tsc --noEmit` exit `0`).
-- Fixed real `@asgardeo/react` `0.25.x` prop bug (`scope` → `scopes` in `main.tsx`).
-- Built Ivory Light (`#FAF8F4` / `#C84E06`) & Obsidian Dark (`#0B0B0C` / `#FF7300`) token system, `Plus Jakarta Sans` + `JetBrains Mono`, `motion/react` choreography (`cubic-bezier(0.22,1,0.36,1)`, `layoutId` indicators, `prefers-reduced-motion`), rescued `invox.svg` wordmark, and bespoke sculptural obsidian/amber hero visual (`/hero-visual.jpg`).
-- Built collapsible `240px`/`80px` sidebar, `⌘K` command palette, typed `apiClient.ts` (dual-token + auto-refresh `X-Workspace-Token` + `Idempotency-Key` + `X-Correlation-Id` + RFC 7807 `ApiError`), and live-wired Landing, Login/Callback/Onboarding, Pending Invites, Dashboard, Invoices + Split-View Paper Editor + Async PDF Polling, Customers, Products, and 5-tab Settings (Workspace, Team & Full RBAC Lifecycle + Ownership Transfer, Audit Log, PDF DLQ & Email Log, Appearance).
-- Documented in [design-system.md](design-system.md). Verified `tsc --noEmit`, chunked `vite build`, and visual browser QA (0 console/network errors).
+## Phase 4: Frontend Unslop Redesign, Super Admin Portal & Live Wiring (Complete ✅)
+- Removed 83 unused Figma Make packages (`@mui/*`, `@emotion/*`, `react-slick`, `react-dnd`, etc.) and 48 unused `ui/` files; enabled strict `tsconfig.json` (`tsc --noEmit` exit `0`).
+- Fixed real `@asgardeo/react` `0.25.x` prop bug (`scope` → `scopes` in `main.tsx`), added OAuth `state` CSRF validation, moved tokens strictly to `sessionStorage` with `BroadcastChannel('invox-auth-sync')` cross-tab sync, and shipped `frontend/vercel.json` (live on Vercel).
+- Built Ivory Light (`#FAF8F4` / `#C84E06`) & Obsidian Dark (`#0B0B0C` / `#FF7300`) token system, ambient canvas + WebGL eclipse hero + 3D iMac mockup, custom SVG favicon, fluid collapsible `240px`/`80px` sidebar, `⌘K` command palette, typed `apiClient.ts` (dual-token + auto-refresh 5-min `X-Workspace-Token` + `Idempotency-Key` + `X-Correlation-Id` + RFC 7807 `ApiError`), and 2-step `/register` onboarding.
+- Built 2-Layer WSO2 RBAC **Platform Super Admin Portal (`/admin`)** with strict operator isolation (`403 PLATFORM_OPERATOR_RESTRICTED`), unified single-button auto-elevation, workspace suspension/reactivation, and `PLATFORM_ONLY` audit visibility.
+- Built authoritative **HTML + OpenPDF attachment invoice emailing** with unconditional `InvoiceSnapshot` verification, fault-tolerant `TenantReadClient` business-name resolution, dynamic status badges, and `useRef`-guarded manual resend.
+- Documented in [design-system.md](design-system.md) and specs under `docs/superpowers/`.
 
 ---
 
-## Phase 5: Docker, Kubernetes, CI/CD & Azure Ready (Pending ⏳)
-- Author non-root multi-stage Dockerfiles, local `infra/docker/docker-compose.yml` (Postgres, Mailpit, 6 services, optional APIM profile), and immutable APIM 4.7.0 gateway image.
-- Author Kustomize manifests (`infra/k8s/base` + `local` & `prod` overlays) validated with `kubectl kustomize` and `kubeconform`.
-- Add GitHub Actions workflows (`ci.yml`, `security.yml` with Gitleaks & Trivy, `deploy-azure.yml` via OIDC).
-- Provide `infra/azure/` deployment, budget alert ($20/$50/$80), `hibernate.ps1`, `warmup.ps1`, and `teardown.ps1` scripts for $100 Edu credit protection, plus final documentation & end-to-end verification.
+## Phase 5: Docker, Kubernetes, CI/CD & Azure Ready (Complete ✅)
+- [x] Replaced stale Java-25 single-module service Dockerfiles with one hardened multi-module Java 21 non-root `services/Dockerfile` (`UID 10001`, explicit `MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED=true`), unprivileged Nginx `frontend/Dockerfile` (`UID 101`, `/tmp` temp paths for `readOnlyRootFilesystem: true`), and hardened `gateway/Dockerfile` (`wso2/wso2am:4.7.0`, non-recursive `invox-entrypoint.sh`, dynamic OpenAPI URL rewriting in `bootstrap-apim.sh`, optional `WSO2_KEYSTORE_B64`).
+- [x] Replaced legacy `authService` root Compose with `infra/docker/docker-compose.yml` (PostgreSQL 16 + 6-schema init SQL, Mailpit `:8025`, all 6 hardened services, optional `--profile frontend` & `--profile gateway`) plus root `docker-compose.yml` `include:` wrapper (`docker compose config` verified).
+- [x] Authored `restricted` PodSecurity Kustomize manifests (`infra/k8s/base`, `overlays/local`, `overlays/prod`) with default-deny + SMTP/HTTPS/inter-service `NetworkPolicy`, least-privilege cert secret projections, HPA, PDB, and unreferenced `secret-template.yaml` preventing prod secret overwrites (`kubectl kustomize` verified).
+- [x] Added GitHub Actions workflows (`.github/workflows/ci.yml`, `security.yml` with free Gitleaks CLI + Trivy + `npm audit`, `deploy-azure.yml` with GHA Buildx cache + GHCR + Azure OIDC) and `.github/dependabot.yml`.
+- [x] Authored `$100` Azure Edu lifecycle scripts under `infra/azure/` (`setup-budget.ps1`, `deploy.ps1`, `warmup.ps1`, `hibernate.ps1`, `teardown.ps1`) with Postgres firewall cleanup, ACA Secret volume PEM mounts, `1.5 vCPU / 3.0 GiB` APIM sizing (`:8280` public, `:9443` private), full-stack internal warm-up, and 7-day Postgres auto-restart notice.
+- [x] Overhauled root `README.md`, authored [local-development.md](local-development.md) & [azure-deployment-and-cost.md](azure-deployment-and-cost.md), and updated [architecture-overview.md](architecture-overview.md).
