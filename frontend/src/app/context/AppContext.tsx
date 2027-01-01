@@ -558,11 +558,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const completeSignIn = useCallback(
     async ({ accessToken, idToken }: { accessToken: string; idToken?: string }): Promise<CompleteSignInResult> => {
+      // Clear any prior account's workspace token/slug before binding the newly authenticated identity
+      const previousRawUser = sessionStorage.getItem(USER_KEY)
+      let previousSub: string | null = null
+      if (previousRawUser) {
+        try {
+          previousSub = (JSON.parse(previousRawUser) as AppUser)?.sub || null
+        } catch {
+          previousSub = null
+        }
+      }
+      sessionStorage.removeItem(WS_TOKEN_KEY)
+      sessionStorage.removeItem(WS_EXP_KEY)
+      sessionStorage.removeItem(WS_SLUG_KEY)
+      currentSlugRef.current = null
+      suspendedSlugsRef.current.clear()
+
       sessionStorage.setItem(ACCESS_TOKEN_KEY, accessToken)
       if (idToken) sessionStorage.setItem(ID_TOKEN_KEY, idToken)
       sessionStorage.setItem(AUTH_FLAG_KEY, 'true')
       const claims = parseJwt(idToken || accessToken) || {}
       const user = userFromClaims(claims)
+      if (previousSub && previousSub !== user.sub) {
+        sessionStorage.removeItem('invox_pending_invite_token')
+      }
       sessionStorage.setItem(USER_KEY, JSON.stringify(user))
       setCurrentUser(user)
       setIdentityChecked(false)
@@ -571,6 +590,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       const identity = await refreshIdentity()
       if (!identity || identity.superAdminEligible) {
+        if (identity?.superAdminEligible) {
+          sessionStorage.removeItem('invox_pending_invite_token')
+        }
         workspacesRef.current = []
         currentSlugRef.current = null
         setWorkspaces([])
@@ -602,7 +624,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setPendingInvites([])
     currentSlugRef.current = null
     clearStoredAuth()
-    sessionStorage.removeItem(ADMIN_AUTO_ELEVATE_KEY)
     sessionStorage.clear()
     if (idTokenHint) {
       const logoutParams = new URLSearchParams({

@@ -85,7 +85,7 @@ class InvitationMailServiceTest {
 
         MailProperties properties = new MailProperties();
         properties.setEnabled(true);
-        properties.setFrom("sevalink.app@gmail.com");
+        properties.setFrom("no-reply@invox.test");
 
         InvitationMailService service = new InvitationMailService(provider, properties);
         service.sendInvitation(

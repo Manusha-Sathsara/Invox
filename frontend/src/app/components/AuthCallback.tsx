@@ -105,6 +105,7 @@ export function AuthCallback() {
 
         // Strict operator routing: Platform Super Admins go directly to /admin (never customer workspaces).
         if (identity.superAdminEligible) {
+          sessionStorage.removeItem('invox_pending_invite_token')
           if (identity.superAdminActive) {
             sessionStorage.removeItem(ADMIN_AUTO_ELEVATE_KEY)
             navigate('/admin', { replace: true })
