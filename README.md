@@ -115,7 +115,7 @@ cd frontend; npm install; npm run dev
 
 ### 3. Local Kubernetes (Kustomize)
 ```powershell
-kubectl kustomize infra/k8s/overlays/local | head -n 40
+kubectl kustomize infra/k8s/overlays/local | Select-Object -First 40
 kubectl apply -k infra/k8s/overlays/local
 ```
 

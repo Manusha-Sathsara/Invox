@@ -238,6 +238,7 @@ function Deploy-ContainerAppFromYaml([string]$AppName, [string]$YamlContent) {
 
 # 4. Deploy all 6 internal scale-to-zero backend microservices (PEMs mounted via ACA Secret volume)
 Write-Host "`n=== 4. Deploying 6 Internal Scale-to-Zero Microservices ===" -ForegroundColor Cyan
+Write-Host "  NOTE: Ensure ghcr.io/$ownerLower/invox-* packages are marked Public in GitHub Packages (default is Private) so ACA can pull anonymously." -ForegroundColor Gray
 
 $backendDefs = @(
     @{ App = "ca-tenant";           Service = "tenant-service";           Port = 8081; Cpu = "0.5"; Memory = "1.0Gi"; IncludeWsKey = $true;  IncludeSmtp = $true  },
