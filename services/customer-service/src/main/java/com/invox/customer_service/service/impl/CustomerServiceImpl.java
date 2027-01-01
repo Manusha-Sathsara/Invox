@@ -6,14 +6,18 @@ import com.invox.customer_service.entity.Customer;
 import com.invox.customer_service.exception.ResourceNotFoundException;
 import com.invox.customer_service.repository.CustomerRepository;
 import com.invox.customer_service.service.CustomerService;
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -28,7 +32,21 @@ public class CustomerServiceImpl implements CustomerService {
     @Transactional(readOnly = true)
     public Page<CustomerResponseDTO> getCustomers(String q, Boolean active, Pageable pageable) {
         String searchPattern = toLikePattern(q);
-        return customerRepository.search(searchPattern, active, pageable)
+        Specification<Customer> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (active != null) {
+                predicates.add(cb.equal(root.get("active"), active));
+            }
+            if (searchPattern != null) {
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("name")), searchPattern, '\\'),
+                        cb.like(cb.lower(root.get("email")), searchPattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(root.get("contactPerson"), "")), searchPattern, '\\')
+                ));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+        return customerRepository.findAll(spec, pageable)
                 .map(CustomerResponseDTO::from);
     }
 

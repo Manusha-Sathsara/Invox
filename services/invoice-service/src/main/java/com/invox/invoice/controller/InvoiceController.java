@@ -44,7 +44,7 @@ public class InvoiceController {
     private final InvoiceAnalyticsService analyticsService;
     private final TenantCurrencyLockClient currencyLockClient;
 
-    @GetMapping
+    @GetMapping({"", "/"})
     @PreAuthorize("hasAuthority('invoices:read')")
     public ResponseEntity<Page<InvoiceResponse>> getInvoices(
             @RequestParam(required = false) InvoiceStatus status,
@@ -71,7 +71,7 @@ public class InvoiceController {
         return ResponseEntity.ok(invoiceService.getInvoiceById(id));
     }
 
-    @PostMapping
+    @PostMapping({"", "/"})
     @PreAuthorize("hasAuthority('invoices:write')")
     public ResponseEntity<InvoiceResponse> createInvoice(@Valid @RequestBody InvoiceRequest request) {
         InvoiceResponse created = invoiceService.createInvoice(request);

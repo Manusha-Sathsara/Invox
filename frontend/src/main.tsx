@@ -12,7 +12,7 @@ createRoot(document.getElementById('root')!).render(
       clientId={asgardeoConfig.clientId}
       afterSignInUrl={asgardeoConfig.afterSignInUrl}
       afterSignOutUrl={asgardeoConfig.afterSignOutUrl}
-      scope={asgardeoConfig.scope}
+      scopes={asgardeoConfig.scope}
     >
       <App />
     </AsgardeoProvider>

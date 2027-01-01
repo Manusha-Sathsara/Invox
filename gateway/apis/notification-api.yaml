@@ -1,0 +1,40 @@
+openapi: 3.0.3
+info:
+  title: Invox Notification API
+  version: 1.0.0
+  description: Durable email outbox delivery logs and DEAD_LETTER PDF job inspection/retry.
+servers:
+  - url: http://localhost:8086/api/v1/notifications
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    WorkspaceToken: { name: X-Workspace-Token, in: header, required: true, schema: { type: string } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: false, schema: { type: string } }
+security:
+  - bearerAuth: []
+paths:
+  /pdf-jobs/dlq:
+    get:
+      summary: List DEAD_LETTER PDF jobs for tenant
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }
+  /pdf-jobs/{jobId}/retry:
+    post:
+      summary: Requeue DEAD_LETTER PDF job
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK }, "409": { description: Not in DLQ } }
+  /emails/invoice-issued:
+    post:
+      summary: Enqueue invoice-issued email (durable outbox)
+      parameters:
+        - { $ref: "#/components/parameters/WorkspaceToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses: { "202": { description: Accepted } }
+  /emails:
+    get:
+      summary: List tenant email delivery log
+      parameters: [{ $ref: "#/components/parameters/WorkspaceToken" }]
+      responses: { "200": { description: OK } }

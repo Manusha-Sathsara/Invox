@@ -64,7 +64,7 @@ public class TenantController {
 
     // ---- Identity-only endpoints (X-JWT-Assertion required; no workspace token) ----
 
-    @PostMapping
+    @PostMapping({"", "/"})
     public ResponseEntity<WorkspaceResponse> createWorkspace(
             @AuthenticationPrincipal InvoxPrincipal principal,
             @Valid @RequestBody CreateWorkspaceRequest request

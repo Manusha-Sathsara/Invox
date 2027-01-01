@@ -32,7 +32,7 @@ public class ProductController {
 
     private final ProductService productService;
 
-    @GetMapping
+    @GetMapping({"", "/"})
     @PreAuthorize("hasAuthority('products:read')")
     public ResponseEntity<Page<ProductResponse>> getProducts(
             @RequestParam(required = false) String q,
@@ -48,7 +48,7 @@ public class ProductController {
         return ResponseEntity.ok(productService.getProductById(id));
     }
 
-    @PostMapping
+    @PostMapping({"", "/"})
     @PreAuthorize("hasAuthority('products:write')")
     public ResponseEntity<ProductResponse> createProduct(@Valid @RequestBody ProductRequest request) {
         ProductResponse created = productService.createProduct(request);

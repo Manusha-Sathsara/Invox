@@ -1,233 +1,190 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { motion } from 'motion/react'
-import { Zap, ShieldCheck, Loader2, AlertCircle } from 'lucide-react'
-import { useApp } from '../context/AppContext'
-import { tenantApi } from '../services/tenantApi'
+import { AlertCircle, Check, Loader2 } from 'lucide-react'
 import { asgardeoConfig } from '../config/asgardeoConfig'
-import { parseJwt } from '../utils/pkce'
+import { useApp } from '../context/AppContext'
+import { InvoxLogo } from './InvoxLogo'
+import { Button } from './UiPrimitives'
+import { AmbientBackdrop } from './motion/AmbientBackdrop'
+import { HeroEclipseShader } from './motion/HeroEclipseShader'
+
+const STEPS = [
+  'Verifying your account',
+  'Loading your workspaces',
+  'Opening your dashboard',
+]
+
+// Shares a single in-flight OAuth code exchange across React 18 StrictMode double-mounts
+// so the single-use code is only sent once AND the surviving mounted effect completes navigation.
+const codeExchangeCache = new Map<string, Promise<{ access_token: string; id_token?: string }>>()
+
+function exchangeAuthorizationCode(
+  code: string,
+  returnedState: string | null
+): Promise<{ access_token: string; id_token?: string }> {
+  const existing = codeExchangeCache.get(code)
+  if (existing) return existing
+
+  const expectedState = sessionStorage.getItem('oauth_state')
+  if (!expectedState || !returnedState || returnedState !== expectedState) {
+    sessionStorage.removeItem('oauth_state')
+    sessionStorage.removeItem('pkce_verifier')
+    return Promise.reject(
+      new Error('Sign-in security verification failed (state mismatch). Please try signing in again.')
+    )
+  }
+
+  const verifier = sessionStorage.getItem('pkce_verifier') || ''
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: asgardeoConfig.clientId,
+    code,
+    redirect_uri: asgardeoConfig.afterSignInUrl,
+  })
+  if (verifier) body.set('code_verifier', verifier)
+
+  const promise = fetch(`${asgardeoConfig.baseUrl.replace(/\/+$/, '')}/oauth2/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  }).then(async (tokenRes) => {
+    const tokenData = await tokenRes.json().catch(() => ({}))
+    if (!tokenRes.ok || !tokenData.access_token) {
+      throw new Error(tokenData.error_description || 'Could not complete sign-in.')
+    }
+    return tokenData as { access_token: string; id_token?: string }
+  })
+
+  codeExchangeCache.set(code, promise)
+  return promise
+}
 
 export function AuthCallback() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const { login, setCurrentTenant, setTenants, isDark } = useApp()
-  const [status, setStatus] = useState('Verifying credentials with Asgardeo IDP...')
+  const { completeSignIn } = useApp()
+  const [stepIdx, setStepIdx] = useState(0)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   useEffect(() => {
-    let isMounted = true
+    let active = true
 
-    async function processAuth() {
+    async function run() {
       try {
+        const err = searchParams.get('error')
+        const errDesc = searchParams.get('error_description')
+        if (err) throw new Error(errDesc || err)
+
         const code = searchParams.get('code')
-        const error = searchParams.get('error')
-        const errorDescription = searchParams.get('error_description')
+        if (!code) throw new Error('Sign-in response was incomplete. Please try again.')
 
-        if (error) {
-          throw new Error(errorDescription || error || 'Authentication was cancelled or failed.')
+        if (active) setStepIdx(0)
+        const tokenData = await exchangeAuthorizationCode(code, searchParams.get('state'))
+
+        if (!active) return
+        setStepIdx(1)
+        const workspaces = await completeSignIn({
+          accessToken: tokenData.access_token,
+          idToken: tokenData.id_token,
+        })
+        sessionStorage.removeItem('pkce_verifier')
+        sessionStorage.removeItem('oauth_state')
+        codeExchangeCache.delete(code)
+
+        if (!active) return
+        setStepIdx(2)
+
+        const pendingInviteToken = sessionStorage.getItem('invox_pending_invite_token')
+        if (pendingInviteToken) {
+          navigate(`/invite?token=${encodeURIComponent(pendingInviteToken)}`, { replace: true })
+          return
         }
 
-        if (!code) {
-          throw new Error('No authorization code returned from identity provider.')
-        }
-
-        if (isMounted) setStatus('Exchanging PKCE token with Asgardeo...')
-
-        const verifier = typeof window !== 'undefined' ? sessionStorage.getItem('pkce_verifier') : null
-
-        // Exchange authorization code for tokens directly with Asgardeo Token Endpoint
-        let tokenData: any = null
-        try {
-          const bodyParams: Record<string, string> = {
-            grant_type: 'authorization_code',
-            client_id: asgardeoConfig.clientId,
-            code: code,
-            redirect_uri: asgardeoConfig.afterSignInUrl,
-          }
-          if (verifier) {
-            bodyParams['code_verifier'] = verifier
-          }
-
-          const tokenRes = await fetch(`${asgardeoConfig.baseUrl.replace(/\/+$/, '')}/oauth2/token`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/x-www-form-urlencoded',
-            },
-            body: new URLSearchParams(bodyParams).toString(),
-          })
-
-          if (tokenRes.ok) {
-            tokenData = await tokenRes.json()
-          } else {
-            const errJson = await tokenRes.json().catch(() => ({}))
-            console.warn('Token endpoint notice:', errJson)
-          }
-        } catch (e) {
-          console.warn('Direct token exchange notice:', e)
-        }
-
-        // Decode claims from ID Token
-        let userEmail = ''
-        let userName = ''
-        let userRoles: string[] = []
-
-        if (tokenData?.id_token) {
-          const claims = parseJwt(tokenData.id_token)
-          if (claims) {
-            userEmail = claims.email || claims.username || ''
-            if (claims.given_name) {
-              userName = `${claims.given_name} ${claims.family_name || ''}`.trim()
-            } else if (claims.name && !claims.name.includes('-')) {
-              userName = claims.name
-            }
-            if (Array.isArray(claims.roles)) {
-              userRoles = claims.roles
-            }
-          }
-          if (tokenData.access_token) {
-            localStorage.setItem('invox_token', tokenData.access_token)
-          }
-          localStorage.setItem('invox_id_token', tokenData.id_token)
-        }
-
-        // Fallback email resolution from session state if needed
-        if (!userEmail) {
-          userEmail = searchParams.get('session_state') ? '' : ''
-        }
-
-        if (isMounted) setStatus('Resolving workspace permissions and profile...')
-
-        // Fetch real registered profile from backend database
-        let userRole: 'Admin' | 'Accountant' | 'Viewer' = 'Admin'
-        if (userRoles.some(r => /accountant/i.test(r))) {
-          userRole = 'Accountant'
-        } else if (userRoles.some(r => /viewer/i.test(r))) {
-          userRole = 'Viewer'
-        }
-
-        if (userEmail) {
-          try {
-            const dbProfile = await tenantApi.getUserProfile(userEmail)
-            if (dbProfile) {
-              const fullName = `${dbProfile.firstName || ''} ${dbProfile.lastName || ''}`.trim()
-              if (fullName) userName = fullName
-              if (dbProfile.role === 'ADMINISTRATOR') userRole = 'Admin'
-              else if (dbProfile.role === 'ACCOUNTANT') userRole = 'Accountant'
-              else if (dbProfile.role === 'VIEWER') userRole = 'Viewer'
-            }
-          } catch {}
-        }
-
-        if (!userName) {
-          if (userEmail.includes('@')) {
-            userName = userEmail.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
-          } else {
-            userName = 'Administrator'
-          }
-        }
-
-        // Strictly resolve only the user's authorized tenant workspaces
-        let targetSlug = 'horizon'
-        try {
-          const userTenants = await tenantApi.getMyTenants(userEmail)
-          if (userTenants && userTenants.length > 0) {
-            const mapped = userTenants.map((t, idx) => ({
-              id: t.id,
-              name: t.companyName,
-              plan: t.plan || 'Free Tier',
-              initials: t.companyName.split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0, 2),
-              color: ['#6366f1', '#8b5cf6', '#0ea5e9', '#10b981', '#f59e0b'][idx % 5],
-              slug: t.subdomain || t.asgardeoOrgHandle || t.companyName.toLowerCase().replace(/\s+/g, '-'),
-            }))
-
-            setTenants(mapped)
-            setCurrentTenant(mapped[0])
-            targetSlug = mapped[0].slug
-          }
-        } catch {}
-
-        const authenticatedUser = {
-          name: userName,
-          email: userEmail,
-          role: userRole,
-        }
-
-        localStorage.setItem('invox_auth', 'true')
-        login(authenticatedUser)
-
-        if (isMounted) {
-          setStatus('Authentication confirmed. Entering workspace...')
-          setTimeout(() => {
-            if (isMounted) {
-              navigate(`/${targetSlug}/dashboard`, { replace: true })
-            }
-          }, 150)
+        if (workspaces.length > 0) {
+          navigate(`/${workspaces[0].slug}/dashboard`, { replace: true })
+        } else {
+          navigate('/register', { replace: true })
         }
       } catch (err: any) {
-        if (isMounted) {
-          setErrorMsg(err.message || 'Authentication failed. Please try again.')
-        }
+        if (active) setErrorMsg(err?.message || 'Sign-in could not be completed.')
       }
     }
 
-    processAuth()
-
+    run()
     return () => {
-      isMounted = false
+      active = false
     }
   }, [])
 
-  if (errorMsg) {
-    return (
-      <div className={`min-h-screen flex items-center justify-center p-4 ${isDark ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className={`w-full max-w-sm p-8 rounded-3xl text-center border shadow-2xl ${
-            isDark ? 'bg-white/[0.04] border-white/[0.08]' : 'bg-white border-black/[0.08]'
-          }`}
-        >
-          <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto mb-4 text-red-400">
-            <AlertCircle size={28} />
-          </div>
-          <h2 className="text-xl font-bold mb-2">Authentication Notice</h2>
-          <p className={`text-xs mb-6 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-            {errorMsg}
-          </p>
-          <button
-            onClick={() => navigate('/')}
-            className="w-full py-2.5 rounded-xl text-sm font-semibold text-white"
-            style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}
-          >
-            Return to Home
-          </button>
-        </motion.div>
-      </div>
-    )
-  }
-
   return (
-    <div className={`min-h-screen flex items-center justify-center p-4 ${isDark ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        className={`w-full max-w-sm p-8 rounded-3xl text-center border shadow-2xl ${
-          isDark ? 'bg-white/[0.04] border-white/[0.08]' : 'bg-white border-black/[0.08]'
-        }`}
-      >
-        <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center mx-auto mb-5 shadow-lg shadow-indigo-500/30 text-white">
-          <Zap size={28} />
+    <div className="dark relative min-h-screen flex items-center justify-center bg-[#070709] text-[#F5F4F0] px-4 overflow-hidden">
+      <AmbientBackdrop polarity="dark" intensity="expressive" />
+      <HeroEclipseShader variant="center" className="opacity-55" />
+
+      <div className="relative z-10 w-full max-w-sm invox-card-rim rounded-[20px] border border-white/[0.12] bg-[#101014]/92 backdrop-blur-xl p-8 text-center space-y-6 shadow-[0_28px_72px_rgba(0,0,0,0.6)]">
+        <div className="flex justify-center">
+          <InvoxLogo />
         </div>
-        <h2 className="text-xl font-bold mb-2">Connecting to Invox</h2>
-        <div className="flex items-center justify-center gap-2 text-sm text-indigo-400 font-medium mb-4">
-          <Loader2 size={16} className="animate-spin" />
-          <span>{status}</span>
-        </div>
-        <div className="flex items-center justify-center gap-1.5 text-xs text-slate-500">
-          <ShieldCheck size={14} className="text-emerald-500" />
-          <span>OIDC PKCE Identity Verified</span>
-        </div>
-      </motion.div>
+
+        {errorMsg ? (
+          <>
+            <div className="w-11 h-11 rounded-[12px] bg-[#E55858]/15 border border-[#E55858]/30 text-[#E55858] flex items-center justify-center mx-auto">
+              <AlertCircle size={19} strokeWidth={1.5} />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-[18px] font-medium text-[#F5F4F0]">Sign-in could not finish</h1>
+              <p className="text-[13px] text-[#A19D96]">{errorMsg}</p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <Button variant="accent" className="w-full rounded-full" onClick={() => navigate('/login')}>
+                Try signing in again
+              </Button>
+              <Button variant="ghost" className="w-full rounded-full" onClick={() => navigate('/')}>
+                Return home
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div className="space-y-4">
+            <h1 className="text-[18px] font-medium text-[#F5F4F0]">Signing you in</h1>
+            <ol className="text-left space-y-2.5 pt-2">
+              {STEPS.map((label, idx) => {
+                const done = idx < stepIdx
+                const current = idx === stepIdx
+                return (
+                  <li
+                    key={label}
+                    className={`flex items-center gap-3 text-[13px] transition-opacity duration-200 ${
+                      done || current ? 'opacity-100' : 'opacity-40'
+                    }`}
+                  >
+                    <span
+                      className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                        done
+                          ? 'bg-[#3CC481]/15 text-[#3CC481]'
+                          : current
+                            ? 'bg-[#FF6B00]/15 text-[#FF6B00]'
+                            : 'bg-white/[0.06] text-[#726E68]'
+                      }`}
+                    >
+                      {done ? (
+                        <Check size={12} strokeWidth={2.2} />
+                      ) : current ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                      )}
+                    </span>
+                    <span className={current ? 'text-[#F5F4F0] font-medium' : 'text-[#A19D96]'}>
+                      {label}
+                    </span>
+                  </li>
+                )
+              })}
+            </ol>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

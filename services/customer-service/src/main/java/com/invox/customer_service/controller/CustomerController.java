@@ -32,7 +32,7 @@ public class CustomerController {
 
     private final CustomerService customerService;
 
-    @GetMapping
+    @GetMapping({"", "/"})
     @PreAuthorize("hasAuthority('customers:read')")
     public ResponseEntity<Page<CustomerResponseDTO>> getCustomers(
             @RequestParam(required = false) String q,
@@ -48,7 +48,7 @@ public class CustomerController {
         return ResponseEntity.ok(customerService.getCustomerById(id));
     }
 
-    @PostMapping
+    @PostMapping({"", "/"})
     @PreAuthorize("hasAuthority('customers:write')")
     public ResponseEntity<CustomerResponseDTO> createCustomer(@Valid @RequestBody CustomerRequestDTO request) {
         CustomerResponseDTO created = customerService.createCustomer(request);

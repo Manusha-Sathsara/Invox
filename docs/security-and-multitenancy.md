@@ -63,7 +63,7 @@ Because Asgardeo Free Tier does not include paid B2B sub-organization APIs or su
   • Checks PostgreSQL tenant.memberships (ACTIVE)     • Verifies BOTH X-JWT-Assertion & X-Workspace-Token offline
   • Mints short-lived RS256 X-Workspace-Token         • Asserts workspaceToken.sub == apimAssertion.sub (else 403)
     (iss=invox-tenant-service, sub, tenant_id,        • Rejects/ignores client X-Tenant-Id / ?tenant= / body.tenantId
-     role, perms, membership_ver, exp=10–15m)         • Sets TenantContext & SecurityContextHolder in try / finally
+     role, perms, membership_ver, exp=5m)             • Sets TenantContext & SecurityContextHolder in try / finally
                                                       • Hibernate 6 @TenantId filters all queries by tenant_id
 ```
 
@@ -73,6 +73,8 @@ Because Asgardeo Free Tier does not include paid B2B sub-organization APIs or su
 - **No Client-Side Tenant Spoofing (IDOR Prevention):** Clients can never override `tenantId` via `X-Tenant-Id`, `?tenant=`, or request body fields. `TenantContext` is populated strictly from verified `X-Workspace-Token` paired with `X-JWT-Assertion`.
 - **No Cross-User Token Splicing:** `DualTokenAuthFilter` asserts `workspaceToken.sub.equals(apimAssertion.sub)` on every request; mismatching tokens return `403 Forbidden`.
 - **No Client-Side SCIM or M2M Secrets:** The SPA uses presentation scopes only (`openid`, `profile`, `email`) and never holds client secrets.
+- **OAuth 2.0 PKCE + `state` CSRF Guard & Session-Scoped Token Storage:** The SPA generates a cryptographic PKCE S256 verifier and random `state` per login, validates `state` strictly on `/callback`, sets `<meta name="referrer" content="no-referrer">`, and stores OAuth & workspace tokens in tab-scoped `sessionStorage` (never `localStorage`).
+- **Logo URL Hardening:** Workspace `logoUrl` fields accept only `https://` URLs (`^$|^https://\S+$`), blocking `javascript:` schemes and plaintext internal metadata URLs.
 - **No Per-Request Hop to `tenant-service`:** Downstream services verify `X-Workspace-Token` offline using `tenant-service`'s JWKS/public key, keeping services decoupled and scale-to-zero friendly.
 - **Internal Service-to-Service Forwarding:** Calls such as `payment-service → invoice-service` or `notification-pdf-service → invoice-service` forward both `X-JWT-Assertion` and `X-Workspace-Token` over private internal ingress — no static shared internal secrets.
 
@@ -109,7 +111,7 @@ One Asgardeo user can belong to **multiple workspaces** with a different role in
 ### Member Lifecycle States
 - **`INVITED`:** Cryptographically random single-use token with 7-day expiry; resendable/revocable; appears in the invitee's **Pending Invites** inbox once signed in with that verified email.
 - **`ACTIVE`:** Full workspace access governed by the role permission matrix below.
-- **`SUSPENDED`:** Immediately blocked from minting or refreshing `X-Workspace-Token` (existing short-lived tokens expire within 10–15 min); historical invoices and audit attribution remain intact and the member can be reactivated.
+- **`SUSPENDED`:** Immediately blocked from minting or refreshing `X-Workspace-Token` (existing short-lived tokens expire within 5 min); historical invoices and audit attribution remain intact and the member can be reactivated.
 - **`REMOVED`:** Soft-removed; preserves historical `created_by` attribution across invoices, payments, and audit logs.
 
 ### Role → Permission Matrix (Enforced via `@PreAuthorize`)

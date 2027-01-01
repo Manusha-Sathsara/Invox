@@ -173,7 +173,7 @@ class TenantServiceIntegrationTest {
         MvcResult tokenRes = mockMvc.perform(post("/api/v1/tenants/acme/context-token")
                         .header("X-JWT-Assertion", ownerJwt))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.expiresIn").value(600))
+                .andExpect(jsonPath("$.expiresIn").value(300))
                 .andExpect(jsonPath("$.role").value("OWNER"))
                 .andReturn();
 
@@ -897,6 +897,33 @@ class TenantServiceIntegrationTest {
         assertThat(after.get("address").asText()).isEqualTo("100 Main St, Colombo");
         assertThat(after.get("logoUrl").asText()).isEqualTo("https://cdn.acme.test/logo.png");
         assertThat(after.get("bankInstructions").asText()).isEqualTo("Wire to Acct 99887766");
+    }
+
+    @Test
+    void workspaceRejectsNonHttpsLogoUrls() throws Exception {
+        String ownerJwt = apimJwt("owner-1", "owner@acme.test");
+        createWorkspace(ownerJwt, "Acme", "acme");
+        String wsToken = mintToken(ownerJwt, "acme");
+
+        mockMvc.perform(put("/api/v1/tenants/current")
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .header("X-Workspace-Token", wsToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Acme Billing",
+                                "logoUrl", "javascript:alert(1)"
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/tenants")
+                        .header("X-JWT-Assertion", ownerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Unsafe Logo Co",
+                                "slug", "unsafe-logo",
+                                "logoUrl", "http://169.254.169.254/latest/meta-data/"
+                        ))))
+                .andExpect(status().isBadRequest());
     }
 
     private UUID createWorkspace(String apimJwt, String name, String slug) throws Exception {

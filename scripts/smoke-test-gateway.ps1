@@ -21,6 +21,16 @@ if ($AllowSelfSigned) {
 }
 
 function Get-HttpStatus([string]$Url) {
+    if ($AllowSelfSigned -and $Url.StartsWith("https://", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $curl = (Get-Command curl.exe -ErrorAction SilentlyContinue).Source
+        if ($curl) {
+            $codeText = & $curl -sk --max-time 5 -o NUL -w "%{http_code}" $Url
+            if ($LASTEXITCODE -eq 0 -and $codeText -match "^\d{3}$") {
+                return [int]$codeText
+            }
+            return -1
+        }
+    }
     try {
         $resp = Invoke-WebRequest -Uri $Url -Method Get -UseBasicParsing -TimeoutSec 5
         return [int]$resp.StatusCode
