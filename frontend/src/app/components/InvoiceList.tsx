@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { motion } from 'motion/react'
 import {
@@ -60,6 +60,7 @@ export function InvoiceList() {
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [sendingEmailId, setSendingEmailId] = useState<string | null>(null)
+  const sendingEmailIdsRef = useRef<Set<string>>(new Set())
 
   const [payTarget, setPayTarget] = useState<Invoice | null>(null)
   const [payAmount, setPayAmount] = useState('')
@@ -140,7 +141,8 @@ export function InvoiceList() {
   }
 
   const handleResendEmail = async (inv: Invoice) => {
-    if (!inv.customerEmail || sendingEmailId === inv.id) return
+    if (!inv.customerEmail || sendingEmailIdsRef.current.has(inv.id)) return
+    sendingEmailIdsRef.current.add(inv.id)
     setSendingEmailId(inv.id)
     try {
       await pdfApi.sendInvoiceIssuedEmail(
@@ -156,7 +158,8 @@ export function InvoiceList() {
     } catch (err: any) {
       toast.error(err?.message || 'Could not queue invoice email')
     } finally {
-      setSendingEmailId(null)
+      sendingEmailIdsRef.current.delete(inv.id)
+      setSendingEmailId((current) => (current === inv.id ? null : current))
     }
   }
 

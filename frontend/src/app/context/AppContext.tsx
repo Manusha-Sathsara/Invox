@@ -186,6 +186,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const currentSlugRef = useRef<string | null>(sessionStorage.getItem(WS_SLUG_KEY))
   const suspendedSlugsRef = useRef<Set<string>>(new Set())
   const wsRefreshPromiseRef = useRef<Promise<string> | null>(null)
+  const skipNextAuthEffectRef = useRef(false)
 
   const setDark = useCallback((dark: boolean) => {
     setIsDark(dark)
@@ -452,16 +453,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isAuthenticated) {
+      skipNextAuthEffectRef.current = false
       setSuperAdminEligible(false)
       setSuperAdminActive(false)
       setIdentityChecked(true)
+      return
+    }
+    if (skipNextAuthEffectRef.current) {
+      skipNextAuthEffectRef.current = false
       return
     }
     let cancelled = false
     setIdentityChecked(false)
     void refreshIdentity().then((profile) => {
       if (cancelled) return
-      if (profile?.superAdminEligible) {
+      if (!profile || profile.superAdminEligible) {
         workspacesRef.current = []
         currentSlugRef.current = null
         setWorkspaces([])
@@ -560,10 +566,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       sessionStorage.setItem(USER_KEY, JSON.stringify(user))
       setCurrentUser(user)
       setIdentityChecked(false)
+      skipNextAuthEffectRef.current = true
       setIsAuthenticated(true)
 
       const identity = await refreshIdentity()
-      if (identity?.superAdminEligible) {
+      if (!identity || identity.superAdminEligible) {
         workspacesRef.current = []
         currentSlugRef.current = null
         setWorkspaces([])

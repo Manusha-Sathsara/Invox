@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { motion } from 'motion/react'
-import { ArrowLeft, ArrowRight, Building2, Check, Mail, ShieldCheck, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Building2, Check, Mail, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '../context/AppContext'
 import { tenantApi } from '../services/invoxApi'
@@ -19,11 +19,13 @@ export function RegisterPage() {
     isAuthenticated,
     authLoading,
     identityChecked,
+    identityError,
     superAdminEligible,
     workspaces,
     pendingInvites,
     startSignIn,
     signOut,
+    refreshIdentity,
     refreshWorkspaces,
     refreshPendingInvites,
     selectWorkspace,
@@ -72,6 +74,40 @@ export function RegisterPage() {
 
   if (isAuthenticated && (!identityChecked || superAdminEligible)) {
     return null
+  }
+
+  if (isAuthenticated && identityError) {
+    return (
+      <div className="dark relative min-h-screen flex items-center justify-center bg-[#070709] text-[#F5F4F0] px-4 overflow-hidden">
+        <AmbientBackdrop polarity="dark" intensity="subtle" />
+        <div className="relative z-10 w-full max-w-md invox-card-rim rounded-[20px] border border-white/[0.12] bg-[#101014]/92 backdrop-blur-xl p-8 text-center space-y-5 shadow-[0_24px_60px_rgba(0,0,0,0.45)]">
+          <div className="w-11 h-11 rounded-[12px] bg-[#FF6B00]/15 border border-[#FF6B00]/30 text-[#FF6B00] flex items-center justify-center mx-auto">
+            <AlertTriangle size={19} strokeWidth={1.6} />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-[20px] font-medium text-[#F5F4F0] tracking-[-0.02em]">
+              Could not verify account status
+            </h1>
+            <p className="text-[13px] text-[#A19D96] leading-[1.55]">
+              The workspace identity service is starting up or temporarily unreachable. Retry verification before setting up a workspace.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+            <Button
+              variant="accent"
+              className="w-full sm:w-auto rounded-full"
+              onClick={() => void refreshIdentity()}
+            >
+              <RefreshCw size={14} strokeWidth={1.6} />
+              Retry verification
+            </Button>
+            <Button variant="ghost" className="w-full sm:w-auto rounded-full" onClick={signOut}>
+              Sign out
+            </Button>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   const handleAcceptInvite = async (invitationId: string) => {

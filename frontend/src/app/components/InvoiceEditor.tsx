@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { ArrowLeft, Download, Mail, Plus, Save, Send, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -39,6 +39,7 @@ export function InvoiceEditor() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [sendingEmail, setSendingEmail] = useState(false)
+  const sendingEmailRef = useRef(false)
 
   const [customerId, setCustomerId] = useState('')
   const [issueDate, setIssueDate] = useState(() => new Date().toISOString().slice(0, 10))
@@ -222,7 +223,8 @@ export function InvoiceEditor() {
   }
 
   const handleSendEmail = async () => {
-    if (!existing || !existing.customerEmail || sendingEmail) return
+    if (!existing || !existing.customerEmail || sendingEmailRef.current) return
+    sendingEmailRef.current = true
     setSendingEmail(true)
     try {
       await pdfApi.sendInvoiceIssuedEmail(
@@ -238,6 +240,7 @@ export function InvoiceEditor() {
     } catch (err: any) {
       toast.error(err?.message || 'Could not queue invoice email')
     } finally {
+      sendingEmailRef.current = false
       setSendingEmail(false)
     }
   }

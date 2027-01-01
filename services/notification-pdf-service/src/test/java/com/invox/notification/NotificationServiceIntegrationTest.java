@@ -1013,6 +1013,27 @@ class NotificationServiceIntegrationTest {
                 .andExpect(jsonPath("$.hasAttachment").value(false))
                 .andExpect(jsonPath("$.attachmentFilename").doesNotExist());
 
+        // Drain the null-snapshot outbox row through enabled SMTP worker -> verify non-multipart HTML-only send (no NPE)
+        JavaMailSender htmlOnlySender = mock(JavaMailSender.class);
+        when(htmlOnlySender.createMimeMessage()).thenAnswer(inv -> new MimeMessage(Session.getInstance(new Properties())));
+        @SuppressWarnings("unchecked")
+        ObjectProvider<JavaMailSender> htmlOnlyProvider = mock(ObjectProvider.class);
+        when(htmlOnlyProvider.getIfAvailable()).thenReturn(htmlOnlySender);
+
+        EmailOutboxWorker htmlOnlyWorker = new EmailOutboxWorker(
+                emailOutboxQueue, htmlOnlyProvider, enabledProps, pdfGeneratorService, objectMapper);
+        try {
+            assertThat(htmlOnlyWorker.processOnce()).isEqualTo(1);
+            ArgumentCaptor<MimeMessage> htmlCaptor = ArgumentCaptor.forClass(MimeMessage.class);
+            verify(htmlOnlySender).send(htmlCaptor.capture());
+            MimeMessage htmlOnlyMsg = htmlCaptor.getValue();
+            htmlOnlyMsg.saveChanges();
+            assertThat(htmlOnlyMsg.getContent()).isNotInstanceOf(Multipart.class);
+            assertThat(String.valueOf(htmlOnlyMsg.getContent())).contains("INV-2027-9001").doesNotContain("PDF copy attached");
+        } finally {
+            htmlOnlyWorker.shutdown();
+        }
+
         mockServer.verify();
     }
 

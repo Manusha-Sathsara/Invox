@@ -98,8 +98,13 @@ export function AuthCallback() {
         const postLoginRedirect = sessionStorage.getItem('invox_post_login_redirect')
         sessionStorage.removeItem('invox_post_login_redirect')
 
+        // Fail closed on transient /tenants/me failures instead of misrouting an operator into /register.
+        if (!identity) {
+          throw new Error('Could not verify your account profile. Please try signing in again.')
+        }
+
         // Strict operator routing: Platform Super Admins go directly to /admin (never customer workspaces).
-        if (identity?.superAdminEligible) {
+        if (identity.superAdminEligible) {
           if (identity.superAdminActive) {
             sessionStorage.removeItem(ADMIN_AUTO_ELEVATE_KEY)
             navigate('/admin', { replace: true })
