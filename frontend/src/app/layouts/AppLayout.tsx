@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Outlet, useLocation, useNavigate, useParams } from 'react-router'
 import { AnimatePresence, motion } from 'motion/react'
-import { Building2, LogOut, Mail, Plus, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Building2, LogOut, Mail, Plus, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '../context/AppContext'
 import { tenantApi } from '../services/invoxApi'
@@ -34,12 +34,16 @@ export function AppLayout() {
   const {
     isDark,
     isAuthenticated,
+    identityChecked,
+    superAdminEligible,
     currentUser,
     workspaces,
     workspacesLoading,
     gatewayOffline,
     currentWorkspace,
     pendingInvites,
+    isCurrentWorkspaceSuspended,
+    suspendedWorkspaceNotice,
     selectWorkspace,
     refreshWorkspaces,
     refreshPendingInvites,
@@ -64,6 +68,13 @@ export function AppLayout() {
     }
   }, [isAuthenticated, isUnknownUnauthRoute, navigate])
 
+  // Strict operator isolation: Platform Super Admins live exclusively in /admin
+  useEffect(() => {
+    if (isAuthenticated && identityChecked && superAdminEligible) {
+      navigate('/admin', { replace: true })
+    }
+  }, [isAuthenticated, identityChecked, superAdminEligible, navigate])
+
   useEffect(() => {
     if (!isAuthenticated || workspaces.length === 0 || !tenantSlug) return
     const match = workspaces.find((w) => w.slug.toLowerCase() === tenantSlug.toLowerCase())
@@ -86,6 +97,7 @@ export function AppLayout() {
   }
 
   if (!isAuthenticated) return null
+  if (!identityChecked || superAdminEligible) return null
 
   const handleAcceptInvite = async (invitationId: string) => {
     setInviteBusyId(invitationId)
@@ -286,17 +298,69 @@ export function AppLayout() {
 
         <main ref={setMainEl} className="relative z-10 flex-1 overflow-y-auto px-4 lg:px-8 py-6">
           <div className="max-w-[1440px] mx-auto w-full">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={location.pathname}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-              >
-                <Outlet />
-              </motion.div>
-            </AnimatePresence>
+            {isCurrentWorkspaceSuspended ? (
+              <div className="min-h-[60vh] flex items-center justify-center">
+                <SpotlightCard className="w-full max-w-md rounded-[20px] border border-[var(--negative)]/30 bg-[var(--bg-surface)]/95 p-8 text-center space-y-5">
+                  <div className="w-11 h-11 rounded-[12px] bg-[var(--negative-soft)] text-[var(--negative)] flex items-center justify-center mx-auto">
+                    <AlertTriangle size={20} strokeWidth={1.6} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h1 className="text-[20px] font-medium text-[var(--text-primary)] tracking-[-0.02em]">
+                      Workspace suspended
+                    </h1>
+                    <p className="text-[13px] text-[var(--text-secondary)] leading-[1.55]">
+                      {suspendedWorkspaceNotice ||
+                        `This workspace (${currentWorkspace?.name}) has been suspended by a platform administrator. Contact Invox support for assistance.`}
+                    </p>
+                  </div>
+                  {workspaces.some((w) => w.status === 'ACTIVE' && w.id !== currentWorkspace?.id) && (
+                    <div className="space-y-2 pt-1">
+                      <p className="text-[11.5px] text-[var(--text-muted)]">Switch to an active workspace</p>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {workspaces
+                          .filter((w) => w.status === 'ACTIVE' && w.id !== currentWorkspace?.id)
+                          .map((activeWs) => (
+                            <Button
+                              key={activeWs.id}
+                              variant="accent"
+                              size="sm"
+                              className="rounded-full"
+                              onClick={async () => {
+                                await selectWorkspace(activeWs.slug)
+                                navigate(`/${activeWs.slug}/dashboard`)
+                              }}
+                            >
+                              Open {activeWs.name}
+                            </Button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-center gap-2.5 pt-1">
+                    <Button variant="secondary" size="sm" className="rounded-full" onClick={() => navigate('/register')}>
+                      <Plus size={14} strokeWidth={1.7} />
+                      Create workspace
+                    </Button>
+                    <Button variant="ghost" size="sm" className="rounded-full" onClick={signOut}>
+                      <LogOut size={14} strokeWidth={1.6} />
+                      Sign out
+                    </Button>
+                  </div>
+                </SpotlightCard>
+              </div>
+            ) : (
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={location.pathname}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                >
+                  <Outlet />
+                </motion.div>
+              </AnimatePresence>
+            )}
           </div>
         </main>
       </div>

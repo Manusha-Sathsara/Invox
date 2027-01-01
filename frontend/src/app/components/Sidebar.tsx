@@ -8,7 +8,6 @@ import {
   Package,
   Settings,
   PanelLeftClose,
-  PanelLeftOpen,
   ChevronsUpDown,
   Check,
   Plus,
@@ -80,31 +79,43 @@ export function Sidebar({
         transition={RAIL_SPRING}
         className="relative z-20 flex flex-col h-full bg-[var(--bg-surface)]/95 backdrop-blur-xl border-r border-[var(--hairline)] px-3.5 py-4 overflow-hidden select-none"
       >
-        {/* Brand + Collapse/Expand Toggle (fixed left icon anchor — zero jump) */}
-        <div className="flex items-center justify-between h-9 mb-4 px-1">
-          <button
-            onClick={() => goTo('dashboard')}
-            className="text-[var(--text-primary)] cursor-pointer flex items-center min-w-0 overflow-hidden"
-            aria-label="Invox overview"
-          >
-            <InvoxLogo compact={isRail} />
-          </button>
-
-          {!isMobileDrawer && (
-            <motion.button
-              layout
-              onClick={() => onCollapsedChange(!collapsed)}
-              transition={RAIL_SPRING}
-              className="w-7 h-7 rounded-[7px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors duration-200 cursor-pointer flex-shrink-0"
-              aria-label={isRail ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={isRail ? 'Expand sidebar' : 'Collapse sidebar'}
+        {/* Brand + Collapse Toggle (when collapsed, centered rounded-rectangle Invox favicon acts as the expand trigger) */}
+        <div className={`flex items-center h-9 mb-4 ${isRail ? 'justify-center px-0' : 'justify-between px-1'}`}>
+          {isRail ? (
+            <button
+              onClick={() => onCollapsedChange(false)}
+              className="invox-press group w-full h-9 rounded-[9px] text-[var(--text-primary)] cursor-pointer flex items-center justify-center transition-colors duration-200"
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
             >
-              {isRail ? (
-                <PanelLeftOpen size={15} strokeWidth={1.6} />
-              ) : (
-                <PanelLeftClose size={15} strokeWidth={1.6} />
+              <InvoxLogo
+                compact
+                className="group-hover:border-[var(--accent)]/50 group-hover:bg-[var(--bg-raised)] transition-[border-color,background-color] duration-200"
+              />
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={() => goTo('dashboard')}
+                className="text-[var(--text-primary)] cursor-pointer flex items-center min-w-0 overflow-hidden"
+                aria-label="Invox overview"
+              >
+                <InvoxLogo />
+              </button>
+
+              {!isMobileDrawer && (
+                <motion.button
+                  layout
+                  onClick={() => onCollapsedChange(true)}
+                  transition={RAIL_SPRING}
+                  className="w-7 h-7 rounded-[7px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors duration-200 cursor-pointer flex-shrink-0"
+                  aria-label="Collapse sidebar"
+                  title="Collapse sidebar"
+                >
+                  <PanelLeftClose size={15} strokeWidth={1.6} />
+                </motion.button>
               )}
-            </motion.button>
+            </>
           )}
         </div>
 
@@ -165,7 +176,11 @@ export function Sidebar({
                     className="w-full h-9 px-2.5 rounded-[7px] flex items-center justify-between gap-2 text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-colors cursor-pointer"
                   >
                     <span className="truncate">{ws.name}</span>
-                    {ws.id === currentWorkspace?.id ? (
+                    {ws.status === 'SUSPENDED' ? (
+                      <span className="font-mono-tabular text-[10px] px-1.5 py-0.5 rounded bg-[var(--negative-soft)] text-[var(--negative)] flex-shrink-0">
+                        Suspended
+                      </span>
+                    ) : ws.id === currentWorkspace?.id ? (
                       <Check size={14} strokeWidth={1.75} className="text-[var(--accent)] flex-shrink-0" />
                     ) : (
                       <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">

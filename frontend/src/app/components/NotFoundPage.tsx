@@ -13,15 +13,17 @@ import { DURATION, EASE_OUT_EXPO } from '../lib/motion'
  * and oversized editorial 404 backlit by the breathing burnt-amber eclipse ring.
  */
 export function NotFoundPage() {
-  const { isAuthenticated, currentWorkspace } = useApp()
+  const { isAuthenticated, superAdminEligible, currentWorkspace } = useApp()
   const navigate = useNavigate()
 
   const dashboardHref =
-    isAuthenticated && currentWorkspace
-      ? `/${currentWorkspace.slug}/dashboard`
-      : isAuthenticated
-        ? '/register'
-        : '/login'
+    isAuthenticated && superAdminEligible
+      ? '/admin'
+      : isAuthenticated && currentWorkspace
+        ? `/${currentWorkspace.slug}/dashboard`
+        : isAuthenticated
+          ? '/register'
+          : '/login'
 
   return (
     <div className="dark relative min-h-screen flex flex-col justify-between bg-[#070709] text-[#F5F4F0] p-6 sm:p-10 overflow-hidden">
@@ -66,7 +68,11 @@ export function NotFoundPage() {
             className="rounded-full px-6 shadow-[0_10px_28px_rgba(255,107,0,0.28)]"
             onClick={() => navigate(dashboardHref)}
           >
-            {isAuthenticated ? 'Back to Dashboard' : 'Sign in'}
+            {isAuthenticated
+              ? superAdminEligible
+                ? 'Open Platform Admin'
+                : 'Back to Dashboard'
+              : 'Sign in'}
           </Button>
           <Button
             variant="secondary"

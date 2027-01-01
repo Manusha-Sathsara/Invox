@@ -1,5 +1,6 @@
 package com.invox.tenant.service;
 
+import com.invox.security.DualTokenAuthFilter;
 import com.invox.security.InvoxPermission;
 import com.invox.security.InvoxPrincipal;
 import com.invox.security.TenantContext;
@@ -8,6 +9,8 @@ import com.invox.tenant.dto.AuditLogResponse;
 import com.invox.tenant.dto.ChangeRoleRequest;
 import com.invox.tenant.dto.ContextTokenResponse;
 import com.invox.tenant.dto.CreateWorkspaceRequest;
+import com.invox.tenant.dto.IdentityProfileResponse;
+import org.springframework.security.core.Authentication;
 import com.invox.tenant.dto.MemberResponse;
 import com.invox.tenant.dto.MyWorkspaceResponse;
 import com.invox.tenant.dto.OwnershipTransferResponse;
@@ -49,9 +52,11 @@ import java.util.stream.Collectors;
 @Service
 public class TenantService {
 
+    public static final String ERROR_CODE_TENANT_SUSPENDED = "TENANT_SUSPENDED";
+    public static final String ERROR_CODE_PLATFORM_OPERATOR_RESTRICTED = "PLATFORM_OPERATOR_RESTRICTED";
     private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9-]{3,64}$");
     private static final Set<String> RESERVED_SLUGS = Set.of(
-            "current", "invitations", "my-workspaces", "check-slug", "admin", "api", "system", "well-known"
+            "me", "current", "invitations", "my-workspaces", "check-slug", "admin", "api", "system", "well-known"
     );
 
     private final TenantRepository tenantRepository;
@@ -73,6 +78,13 @@ public class TenantService {
 
     @Transactional
     public WorkspaceResponse createWorkspace(InvoxPrincipal principal, CreateWorkspaceRequest request) {
+        if (principal.superAdminEligible()) {
+            throw new TenantApiException(
+                    HttpStatus.FORBIDDEN,
+                    "Platform operator accounts cannot create customer workspaces. Sign in with a customer account instead.",
+                    ERROR_CODE_PLATFORM_OPERATOR_RESTRICTED
+            );
+        }
         String email = requireEmail(principal);
         String slug = normalizeSlug(request.slug());
         if (!SLUG_PATTERN.matcher(slug).matches()) {
@@ -127,6 +139,9 @@ public class TenantService {
 
     @Transactional(readOnly = true)
     public List<MyWorkspaceResponse> listMyWorkspaces(InvoxPrincipal principal) {
+        if (principal.superAdminEligible()) {
+            return List.of();
+        }
         List<Membership> memberships = membershipRepository.findActiveMembershipsForUser(principal.sub());
         if (memberships.isEmpty()) {
             return List.of();
@@ -166,15 +181,46 @@ public class TenantService {
     }
 
     @Transactional(readOnly = true)
+    public IdentityProfileResponse getMyIdentity(InvoxPrincipal principal, Authentication authentication) {
+        boolean superAdminActive = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> DualTokenAuthFilter.PLATFORM_READ_AUTHORITY.equals(a.getAuthority()));
+        return new IdentityProfileResponse(
+                principal.sub(),
+                principal.email(),
+                principal.superAdminEligible(),
+                superAdminActive
+        );
+    }
+
+    @Transactional(readOnly = true)
     public ContextTokenResponse issueContextToken(InvoxPrincipal principal, String rawSlug) {
+        if (principal.superAdminEligible()) {
+            throw new TenantApiException(
+                    HttpStatus.FORBIDDEN,
+                    "Platform operator accounts cannot access customer workspaces. Sign in with a customer account instead.",
+                    ERROR_CODE_PLATFORM_OPERATOR_RESTRICTED
+            );
+        }
         String slug = normalizeSlug(rawSlug);
         Tenant tenant = tenantRepository.findBySlug(slug)
-                .filter(t -> t.getStatus() == TenantStatus.ACTIVE)
+                .filter(t -> t.getStatus() != TenantStatus.DELETED)
                 .orElseThrow(() -> new TenantApiException(HttpStatus.FORBIDDEN, "Access to workspace denied"));
 
         Membership membership = membershipRepository.findByTenantIdAndUserSub(tenant.getId(), principal.sub())
                 .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)
                 .orElseThrow(() -> new TenantApiException(HttpStatus.FORBIDDEN, "User is not an active member of this workspace"));
+
+        // Reveal TENANT_SUSPENDED only after confirming active membership so outsiders cannot enumerate slugs.
+        if (tenant.getStatus() == TenantStatus.SUSPENDED) {
+            throw new TenantApiException(
+                    HttpStatus.FORBIDDEN,
+                    "Workspace is suspended",
+                    ERROR_CODE_TENANT_SUSPENDED
+            );
+        }
+        if (tenant.getStatus() != TenantStatus.ACTIVE) {
+            throw new TenantApiException(HttpStatus.FORBIDDEN, "Access to workspace denied");
+        }
 
         WorkspaceTokenService.IssuedWorkspaceToken issued = workspaceTokenService.mint(
                 principal.sub(),
@@ -589,6 +635,9 @@ public class TenantService {
         Tenant tenant = tenantRepository.findById(tenantId)
                 .filter(t -> t.getStatus() != TenantStatus.DELETED)
                 .orElseThrow(() -> new TenantApiException(HttpStatus.NOT_FOUND, "Workspace not found"));
+        if (tenant.getStatus() == TenantStatus.SUSPENDED) {
+            throw new TenantApiException(HttpStatus.CONFLICT, "Workspace is suspended", ERROR_CODE_TENANT_SUSPENDED);
+        }
         if (tenant.getStatus() != TenantStatus.ACTIVE) {
             throw new TenantApiException(HttpStatus.CONFLICT, "Workspace is not active");
         }
@@ -597,6 +646,9 @@ public class TenantService {
 
     Tenant requireActiveTenantForUpdate(UUID tenantId) {
         Tenant tenant = requireNonDeletedTenantForUpdate(tenantId);
+        if (tenant.getStatus() == TenantStatus.SUSPENDED) {
+            throw new TenantApiException(HttpStatus.CONFLICT, "Workspace is suspended", ERROR_CODE_TENANT_SUSPENDED);
+        }
         if (tenant.getStatus() != TenantStatus.ACTIVE) {
             throw new TenantApiException(HttpStatus.CONFLICT, "Workspace is not active");
         }

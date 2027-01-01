@@ -29,6 +29,9 @@ invox:
     invoice-url: http://invoice-service.test
     invoice-connect-timeout-ms: 1000
     invoice-read-timeout-ms: 2000
+    tenant-url: ""
+    tenant-connect-timeout-ms: 500
+    tenant-read-timeout-ms: 1000
   pdf:
     scheduling-enabled: false
     worker-concurrency: 2

@@ -9,7 +9,9 @@ import com.invox.tenant.dto.ChangeRoleRequest;
 import com.invox.tenant.dto.ContextTokenResponse;
 import com.invox.tenant.dto.CreateInvitationRequest;
 import com.invox.tenant.dto.CreateWorkspaceRequest;
+import com.invox.tenant.dto.IdentityProfileResponse;
 import com.invox.tenant.dto.InvitationCreatedResponse;
+import org.springframework.security.core.Authentication;
 import com.invox.tenant.dto.InvitationResponse;
 import com.invox.tenant.dto.MemberResponse;
 import com.invox.tenant.dto.MyWorkspaceResponse;
@@ -63,6 +65,14 @@ public class TenantController {
     }
 
     // ---- Identity-only endpoints (X-JWT-Assertion required; no workspace token) ----
+
+    @GetMapping("/me")
+    public IdentityProfileResponse getMyIdentity(
+            @AuthenticationPrincipal InvoxPrincipal principal,
+            Authentication authentication
+    ) {
+        return tenantService.getMyIdentity(principal, authentication);
+    }
 
     @PostMapping({"", "/"})
     public ResponseEntity<WorkspaceResponse> createWorkspace(

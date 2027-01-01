@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { motion } from 'motion/react'
 import {
   Copy,
   Download,
   FileText,
+  Mail,
   Plus,
   Search,
   Send,
@@ -18,6 +19,7 @@ import {
   generateAndDownloadInvoicePdf,
   invoiceApi,
   paymentApi,
+  pdfApi,
 } from '../services/invoxApi'
 import { formatDate, formatMoney, newIdempotencyKey } from '../lib/format'
 import type { Invoice, InvoiceStatus, PaymentMethod } from '../types'
@@ -57,6 +59,8 @@ export function InvoiceList() {
   const [totalElements, setTotalElements] = useState(0)
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [sendingEmailId, setSendingEmailId] = useState<string | null>(null)
+  const sendingEmailIdsRef = useRef<Set<string>>(new Set())
 
   const [payTarget, setPayTarget] = useState<Invoice | null>(null)
   const [payAmount, setPayAmount] = useState('')
@@ -103,6 +107,59 @@ export function InvoiceList() {
       toast.error(err?.message || 'Action failed')
     } finally {
       setBusyId(null)
+    }
+  }
+
+  const handleIssueInvoice = async (inv: Invoice) => {
+    setBusyId(inv.id)
+    try {
+      const issued = await invoiceApi.issue(inv.id)
+      if (issued.customerEmail) {
+        try {
+          await pdfApi.sendInvoiceIssuedEmail(
+            {
+              invoiceId: issued.id,
+              customerEmail: issued.customerEmail,
+              workspaceName: currentWorkspace.name,
+              attachPdf: true,
+            },
+            `invoice-issued:${issued.id}`
+          )
+          toast.success(`Issued ${issued.invoiceNumber} · Email & PDF queued for ${issued.customerEmail}`)
+        } catch {
+          toast.warning(`Issued ${issued.invoiceNumber}, but email failed to queue — use Resend email to retry`)
+        }
+      } else {
+        toast.success(`Issued ${issued.invoiceNumber} (no customer email on file)`)
+      }
+      await load()
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not issue invoice')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleResendEmail = async (inv: Invoice) => {
+    if (!inv.customerEmail || sendingEmailIdsRef.current.has(inv.id)) return
+    sendingEmailIdsRef.current.add(inv.id)
+    setSendingEmailId(inv.id)
+    try {
+      await pdfApi.sendInvoiceIssuedEmail(
+        {
+          invoiceId: inv.id,
+          customerEmail: inv.customerEmail,
+          workspaceName: currentWorkspace.name,
+          attachPdf: true,
+        },
+        `invoice-resend:${inv.id}:${newIdempotencyKey()}`
+      )
+      toast.success(`Invoice email & PDF queued for ${inv.customerEmail}`)
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not queue invoice email')
+    } finally {
+      sendingEmailIdsRef.current.delete(inv.id)
+      setSendingEmailId((current) => (current === inv.id ? null : current))
     }
   }
 
@@ -303,13 +360,21 @@ export function InvoiceList() {
                               {isDraft && can('invoices:issue') && (
                                 <button
                                   disabled={busyId === inv.id}
-                                  onClick={() =>
-                                    runAction(inv.id, () => invoiceApi.issue(inv.id), 'Invoice issued')
-                                  }
-                                  className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors cursor-pointer"
-                                  title="Issue invoice"
+                                  onClick={() => void handleIssueInvoice(inv)}
+                                  className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors cursor-pointer disabled:opacity-40"
+                                  title="Issue invoice & email customer"
                                 >
                                   <Send size={14} strokeWidth={1.5} />
+                                </button>
+                              )}
+                              {!isDraft && inv.status !== 'VOID' && can('invoices:issue') && (
+                                <button
+                                  disabled={sendingEmailId === inv.id || !inv.customerEmail}
+                                  onClick={() => void handleResendEmail(inv)}
+                                  className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                                  title={!inv.customerEmail ? 'Customer has no email address' : 'Send invoice email & PDF'}
+                                >
+                                  <Mail size={14} strokeWidth={1.5} />
                                 </button>
                               )}
                               {canPay && (

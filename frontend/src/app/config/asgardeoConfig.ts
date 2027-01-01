@@ -20,6 +20,15 @@ export const asgardeoConfig = {
   scope: parsedScopes,
 }
 
+// Dedicated elevation scopes requested strictly via /admin sign-in (never during normal customer login).
+export const ADMIN_ELEVATION_SCOPES = [
+  'openid',
+  'profile',
+  'email',
+  'invox:admin:read',
+  'invox:admin:manage',
+] as const
+
 // WSO2 APIM 4.7.0 Gateway base URL (no trailing slash).
 export const API_GATEWAY_URL = (
   import.meta.env.VITE_API_BASE_URL || 'https://localhost:8243'
@@ -30,6 +39,7 @@ export const API_BASE_URL = `${API_GATEWAY_URL}/api/v1/tenants`
 
 export const SERVICE_API_URLS = {
   tenants: `${API_GATEWAY_URL}/api/v1/tenants`,
+  admin: `${API_GATEWAY_URL}/api/v1/admin`,
   customers: `${API_GATEWAY_URL}/api/v1/customers`,
   products: `${API_GATEWAY_URL}/api/v1/products`,
   invoices: `${API_GATEWAY_URL}/api/v1/invoices`,

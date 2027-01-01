@@ -510,6 +510,232 @@ class DualTokenAuthFilterTest {
         assertContextsAreCleared();
     }
 
+    @Test
+    void realApim47TokenContractGrantsPlatformAuthoritiesWhenRoleAndScopesPresent() throws Exception {
+        // Exact claim structure emitted by WSO2 APIM 4.7.0 APIMgtGatewayUrlSafeJWTGeneratorImpl
+        // (populateStandardClaims + populateCustomClaims copying Asgardeo claims verbatim)
+        Map<String, Object> apim47Claims = new java.util.LinkedHashMap<>();
+        apim47Claims.put("email_verified", true);
+        apim47Claims.put("roles", List.of("InvoxSuperAdmin"));
+        apim47Claims.put("scope", "openid profile email invox:admin:read invox:admin:manage");
+        apim47Claims.put("azp", "ngkzdr_MqLyTWSyjV6kh4xyB29wa");
+        apim47Claims.put("application", Map.of("id", 2, "name", "InvoxWebApp", "tier", "Unlimited", "owner", "admin"));
+        apim47Claims.put("tierInfo", Map.of());
+        apim47Claims.put("subscribedAPIs", List.of(Map.of("name", "InvoxAdminAPI", "context", "/api/v1/admin")));
+
+        String apimJwt = TestKeyPairSupport.signRs256(
+                apimKeyPair, APIM_ISSUER, "admin-sub-1", "ops@invox.io", null, null,
+                Instant.now().plusSeconds(300), apim47Claims);
+
+        MockHttpServletRequest request = request("GET", "/api/v1/tenants/register");
+        request.addHeader(APIM_HEADER, apimJwt);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AtomicReference<Authentication> observedAuth = new AtomicReference<>();
+        filter.doFilter(request, response, (req, res) -> observedAuth.set(SecurityContextHolder.getContext().getAuthentication()));
+
+        Authentication auth = observedAuth.get();
+        assertThat(auth).isNotNull();
+        InvoxPrincipal principal = (InvoxPrincipal) auth.getPrincipal();
+        assertThat(principal.superAdminEligible()).isTrue();
+        assertThat(principal.platformRoles()).contains("InvoxSuperAdmin");
+        assertThat(principal.platformScopes()).contains("invox:admin:read", "invox:admin:manage");
+
+        Set<String> authorities = auth.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .collect(Collectors.toSet());
+        assertThat(authorities).containsExactlyInAnyOrder("ROLE_PLATFORM_ADMIN", "platform:read", "platform:manage");
+        assertContextsAreCleared();
+    }
+
+    @Test
+    void legacyWso2SingularRoleClaimAndReadOnlyScopeGrantsOnlyPlatformRead() throws Exception {
+        String apimJwt = TestKeyPairSupport.signRs256(
+                apimKeyPair, APIM_ISSUER, "admin-sub-2", "readonly@invox.io", null, null,
+                Instant.now().plusSeconds(300),
+                Map.of(
+                        "http://wso2.org/claims/role", "Internal/everyone, InvoxSuperAdmin",
+                        "scope", "openid invox:admin:read"
+                ));
+
+        MockHttpServletRequest request = request("GET", "/api/v1/tenants/register");
+        request.addHeader(APIM_HEADER, apimJwt);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AtomicReference<Authentication> observedAuth = new AtomicReference<>();
+        filter.doFilter(request, response, (req, res) -> observedAuth.set(SecurityContextHolder.getContext().getAuthentication()));
+
+        InvoxPrincipal principal = (InvoxPrincipal) observedAuth.get().getPrincipal();
+        assertThat(principal.superAdminEligible()).isTrue();
+        Set<String> authorities = observedAuth.get().getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .collect(Collectors.toSet());
+        assertThat(authorities).containsExactlyInAnyOrder("ROLE_PLATFORM_ADMIN", "platform:read");
+        assertContextsAreCleared();
+    }
+
+    @Test
+    void roleWithoutAdminScopesMarksEligibleTrueButGrantsZeroPlatformAuthorities() throws Exception {
+        String apimJwt = TestKeyPairSupport.signRs256(
+                apimKeyPair, APIM_ISSUER, "admin-sub-3", "ops@invox.io", null, null,
+                Instant.now().plusSeconds(300),
+                Map.of(
+                        "roles", List.of("InvoxSuperAdmin"),
+                        "scope", "openid profile email"
+                ));
+
+        MockHttpServletRequest request = request("GET", "/api/v1/tenants/register");
+        request.addHeader(APIM_HEADER, apimJwt);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AtomicReference<Authentication> observedAuth = new AtomicReference<>();
+        filter.doFilter(request, response, (req, res) -> observedAuth.set(SecurityContextHolder.getContext().getAuthentication()));
+
+        InvoxPrincipal principal = (InvoxPrincipal) observedAuth.get().getPrincipal();
+        assertThat(principal.superAdminEligible()).isTrue();
+        assertThat(observedAuth.get().getAuthorities()).isEmpty();
+        assertContextsAreCleared();
+    }
+
+    @Test
+    void groupsClaimIsIgnoredForPlatformAdmin() throws Exception {
+        String apimJwt = TestKeyPairSupport.signRs256(
+                apimKeyPair, APIM_ISSUER, "group-user", "group@invox.io", null, null,
+                Instant.now().plusSeconds(300),
+                Map.of(
+                        "groups", List.of("InvoxSuperAdmin"),
+                        "scope", "openid invox:admin:read invox:admin:manage"
+                ));
+
+        MockHttpServletRequest request = request("GET", "/api/v1/tenants/register");
+        request.addHeader(APIM_HEADER, apimJwt);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AtomicReference<Authentication> observedAuth = new AtomicReference<>();
+        filter.doFilter(request, response, (req, res) -> observedAuth.set(SecurityContextHolder.getContext().getAuthentication()));
+
+        InvoxPrincipal principal = (InvoxPrincipal) observedAuth.get().getPrincipal();
+        assertThat(principal.superAdminEligible()).isFalse();
+        assertThat(principal.platformRoles()).isEmpty();
+        assertThat(observedAuth.get().getAuthorities()).isEmpty();
+        assertContextsAreCleared();
+    }
+
+    @Test
+    void emailBootstrapFailsClosedWithoutVerifiedEmailAndGrantsWithVerifiedEmailInDev() throws Exception {
+        InvoxSecurityProperties props = buildBaseProperties();
+        props.getSuperAdmin().setAllowEmailBootstrap(true);
+        props.getSuperAdmin().setRequireEmailVerifiedForBootstrap(true);
+        props.getSuperAdmin().setBootstrapEmails(List.of("  Admin@Invox.Test "));
+        DualTokenAuthFilter bootstrapFilter = new DualTokenAuthFilter(
+                new RsaJwtVerifier("APIM assertion", props.getApimAssertion(), props.getClockSkewSeconds()),
+                new RsaJwtVerifier("workspace token", props.getWorkspaceToken(), props.getClockSkewSeconds()),
+                props,
+                objectMapper
+        );
+
+        // Missing email_verified -> fail closed
+        String unverifiedJwt = TestKeyPairSupport.signRs256(
+                apimKeyPair, APIM_ISSUER, "boot-1", "admin@invox.test", null, null,
+                Instant.now().plusSeconds(300), Map.of("scope", "openid profile email"));
+        MockHttpServletRequest req1 = request("GET", "/api/v1/tenants/register");
+        req1.addHeader(APIM_HEADER, unverifiedJwt);
+        AtomicReference<Authentication> auth1 = new AtomicReference<>();
+        bootstrapFilter.doFilter(req1, new MockHttpServletResponse(),
+                (req, res) -> auth1.set(SecurityContextHolder.getContext().getAuthentication()));
+        assertThat(((InvoxPrincipal) auth1.get().getPrincipal()).superAdminEligible()).isFalse();
+        assertThat(auth1.get().getAuthorities()).isEmpty();
+
+        // email_verified=false -> fail closed
+        String falseVerifiedJwt = TestKeyPairSupport.signRs256(
+                apimKeyPair, APIM_ISSUER, "boot-1", "admin@invox.test", null, null,
+                Instant.now().plusSeconds(300), Map.of("email_verified", "false", "scope", "openid profile email"));
+        MockHttpServletRequest req2 = request("GET", "/api/v1/tenants/register");
+        req2.addHeader(APIM_HEADER, falseVerifiedJwt);
+        AtomicReference<Authentication> auth2 = new AtomicReference<>();
+        bootstrapFilter.doFilter(req2, new MockHttpServletResponse(),
+                (req, res) -> auth2.set(SecurityContextHolder.getContext().getAuthentication()));
+        assertThat(((InvoxPrincipal) auth2.get().getPrincipal()).superAdminEligible()).isFalse();
+        assertThat(auth2.get().getAuthorities()).isEmpty();
+
+        // email_verified=true -> grants bootstrap platform admin
+        String verifiedJwt = TestKeyPairSupport.signRs256(
+                apimKeyPair, APIM_ISSUER, "boot-1", "admin@invox.test", null, null,
+                Instant.now().plusSeconds(300), Map.of("email_verified", true, "scope", "openid profile email"));
+        MockHttpServletRequest req3 = request("GET", "/api/v1/tenants/register");
+        req3.addHeader(APIM_HEADER, verifiedJwt);
+        AtomicReference<Authentication> auth3 = new AtomicReference<>();
+        bootstrapFilter.doFilter(req3, new MockHttpServletResponse(),
+                (req, res) -> auth3.set(SecurityContextHolder.getContext().getAuthentication()));
+        assertThat(((InvoxPrincipal) auth3.get().getPrincipal()).superAdminEligible()).isTrue();
+        Set<String> granted = auth3.get().getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .collect(Collectors.toSet());
+        assertThat(granted).containsExactlyInAnyOrder("ROLE_PLATFORM_ADMIN", "platform:read", "platform:manage");
+
+        // preferred_username alone (without email claim) must NEVER satisfy email bootstrap
+        String preferredUsernameOnlyJwt = TestKeyPairSupport.signRs256(
+                apimKeyPair, APIM_ISSUER, "boot-2", null, null, null,
+                Instant.now().plusSeconds(300),
+                Map.of("preferred_username", "admin@invox.test", "email_verified", true, "scope", "openid profile email"));
+        MockHttpServletRequest req4 = request("GET", "/api/v1/tenants/register");
+        req4.addHeader(APIM_HEADER, preferredUsernameOnlyJwt);
+        AtomicReference<Authentication> auth4 = new AtomicReference<>();
+        bootstrapFilter.doFilter(req4, new MockHttpServletResponse(),
+                (req, res) -> auth4.set(SecurityContextHolder.getContext().getAuthentication()));
+        assertThat(((InvoxPrincipal) auth4.get().getPrincipal()).superAdminEligible()).isFalse();
+        assertThat(auth4.get().getAuthorities()).isEmpty();
+        assertContextsAreCleared();
+    }
+
+    @Test
+    void superAdminAsWorkspaceViewerCannotEscalateWorkspacePermissions() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        String superAdminApimJwt = TestKeyPairSupport.signRs256(
+                apimKeyPair, APIM_ISSUER, "admin-sub-1", "ops@invox.io", null, null,
+                Instant.now().plusSeconds(300),
+                Map.of(
+                        "roles", List.of("InvoxSuperAdmin"),
+                        "scope", "openid profile email invox:admin:read invox:admin:manage"
+                ));
+        String viewerWorkspaceJwt = signWorkspace("admin-sub-1", "ops@invox.io", tenantId.toString(), "VIEWER",
+                Instant.now().plusSeconds(300), Map.of());
+
+        MockHttpServletRequest request = request("GET", "/api/v1/invoices");
+        request.addHeader(APIM_HEADER, superAdminApimJwt);
+        request.addHeader(WORKSPACE_HEADER, viewerWorkspaceJwt);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AtomicReference<Authentication> observedAuth = new AtomicReference<>();
+        filter.doFilter(request, response, (req, res) -> observedAuth.set(SecurityContextHolder.getContext().getAuthentication()));
+
+        Set<String> authorities = observedAuth.get().getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .collect(Collectors.toSet());
+        assertThat(authorities)
+                .contains("ROLE_VIEWER", "invoices:read")
+                .doesNotContain("ROLE_PLATFORM_ADMIN", "platform:read", "platform:manage", "invoices:write", "workspace:delete");
+        assertContextsAreCleared();
+    }
+
+    private InvoxSecurityProperties buildBaseProperties() {
+        InvoxSecurityProperties properties = new InvoxSecurityProperties();
+        properties.setPermitAllPaths(List.of("/actuator/health/**", "/actuator/info"));
+        properties.setIdentityOnlyPaths(List.of("/api/v1/tenants/register", "/api/v1/workspaces/mine"));
+        properties.setRequireWorkspaceTokenByDefault(true);
+
+        InvoxSecurityProperties.TokenSource apimSource = properties.getApimAssertion();
+        apimSource.setIssuer(APIM_ISSUER);
+        apimSource.setHeaderName(APIM_HEADER);
+        apimSource.setPublicKeyPem(TestKeyPairSupport.toPublicKeyPem(apimKeyPair.getPublic()));
+
+        InvoxSecurityProperties.TokenSource workspaceSource = properties.getWorkspaceToken();
+        workspaceSource.setIssuer(WORKSPACE_ISSUER);
+        workspaceSource.setHeaderName(WORKSPACE_HEADER);
+        workspaceSource.setPublicKeyPem(TestKeyPairSupport.toPublicKeyPem(workspaceKeyPair.getPublic()));
+        return properties;
+    }
+
     private JsonNode assertProblemJson(MockHttpServletResponse response, int expectedStatus, String expectedInstance)
             throws Exception {
         assertThat(response.getStatus()).isEqualTo(expectedStatus);

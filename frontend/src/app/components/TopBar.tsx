@@ -44,10 +44,7 @@ export function TopBar({
       </div>
 
       <div className="flex items-center gap-2.5">
-        <StatusDot
-          tone={gatewayOffline ? 'amber' : 'green'}
-          label={gatewayOffline ? 'Reconnecting' : 'Connected'}
-        />
+        {gatewayOffline && <StatusDot tone="amber" label="Reconnecting" />}
         <button
           onClick={() => setCommandPaletteOpen(true)}
           className="hidden md:inline-flex items-center gap-2 h-8 px-2.5 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-raised)] text-[12px] text-[var(--text-muted)] transition-colors cursor-pointer"

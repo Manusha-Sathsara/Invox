@@ -245,6 +245,9 @@ public class InvitationService {
 
     @Transactional(readOnly = true)
     public List<InvitationResponse> listMyInvitations(InvoxPrincipal principal) {
+        if (principal.superAdminEligible()) {
+            return List.of();
+        }
         String email = TenantService.requireEmail(principal);
         List<Invitation> invitations = invitationRepository.findPendingForEmail(email, Instant.now());
         if (invitations.isEmpty()) {
@@ -266,6 +269,13 @@ public class InvitationService {
 
     @Transactional(noRollbackFor = InvitationExpiredException.class)
     public AcceptInvitationResponse acceptInvitation(InvoxPrincipal principal, AcceptInvitationRequest request) {
+        if (principal.superAdminEligible()) {
+            throw new TenantApiException(
+                    HttpStatus.FORBIDDEN,
+                    "Platform operator accounts cannot join customer workspaces.",
+                    TenantService.ERROR_CODE_PLATFORM_OPERATOR_RESTRICTED
+            );
+        }
         String actorEmail = TenantService.requireEmail(principal);
         boolean hasToken = request.token() != null && !request.token().isBlank();
         boolean hasId = request.invitationId() != null;

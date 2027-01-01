@@ -52,7 +52,14 @@ const PREVIEW_INVOICES = [
 const MINI_RAIL_ICONS = [LayoutDashboard, FileText, Users, Package, Settings]
 
 export function LandingPage() {
-  const { startSignIn, isAuthenticated, currentWorkspace } = useApp()
+  const {
+    startSignIn,
+    signOut,
+    isAuthenticated,
+    superAdminEligible,
+    currentWorkspace,
+    pendingInvites,
+  } = useApp()
   const navigate = useNavigate()
   const rootRef = useRef<HTMLDivElement | null>(null)
   const heroDeckRef = useRef<HTMLDivElement | null>(null)
@@ -121,11 +128,43 @@ export function LandingPage() {
 
   const handlePrimaryCta = () => {
     if (isAuthenticated) {
-      navigate(currentWorkspace ? `/${currentWorkspace.slug}/dashboard` : '/register')
+      if (superAdminEligible) {
+        navigate('/admin')
+        return
+      }
+      if (currentWorkspace) {
+        navigate(`/${currentWorkspace.slug}/dashboard`)
+        return
+      }
+      if (pendingInvites.length > 0) {
+        navigate('/invite')
+        return
+      }
+      navigate('/register')
       return
     }
     navigate('/login')
   }
+
+  const navPrimaryLabel = !isAuthenticated
+    ? 'Get started'
+    : superAdminEligible
+      ? 'Platform Admin'
+      : currentWorkspace
+        ? 'Dashboard'
+        : pendingInvites.length > 0
+          ? 'View invites'
+          : 'Set up workspace'
+
+  const heroPrimaryLabel = !isAuthenticated
+    ? 'Get started'
+    : superAdminEligible
+      ? 'Open Platform Admin'
+      : currentWorkspace
+        ? 'Open dashboard'
+        : pendingInvites.length > 0
+          ? 'View invitations'
+          : 'Set up workspace'
 
   return (
     <div
@@ -158,18 +197,37 @@ export function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-3.5 sm:gap-4">
-            <button
-              onClick={handlePrimaryCta}
-              className="text-[13px] text-[#A19D96] hover:text-[#F5F4F0] transition-colors cursor-pointer"
-            >
-              {isAuthenticated ? 'Open app' : 'Sign in'}
-            </button>
-            <button
-              onClick={handlePrimaryCta}
-              className="invox-press h-9 px-4 rounded-full bg-[#F5F4F0] hover:bg-white text-[#09090B] text-[13px] font-medium transition-[background-color,transform] duration-150 cursor-pointer"
-            >
-              {isAuthenticated ? 'Dashboard' : 'Get started'}
-            </button>
+            {isAuthenticated ? (
+              <>
+                <button
+                  onClick={signOut}
+                  className="text-[13px] text-[#A19D96] hover:text-[#F5F4F0] transition-colors cursor-pointer"
+                >
+                  Sign out
+                </button>
+                <button
+                  onClick={handlePrimaryCta}
+                  className="invox-press h-9 px-4 rounded-full bg-[#F5F4F0] hover:bg-white text-[#09090B] text-[13px] font-medium transition-[background-color,transform] duration-150 cursor-pointer"
+                >
+                  {navPrimaryLabel}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={handlePrimaryCta}
+                  className="text-[13px] text-[#A19D96] hover:text-[#F5F4F0] transition-colors cursor-pointer"
+                >
+                  Sign in
+                </button>
+                <button
+                  onClick={handlePrimaryCta}
+                  className="invox-press h-9 px-4 rounded-full bg-[#F5F4F0] hover:bg-white text-[#09090B] text-[13px] font-medium transition-[background-color,transform] duration-150 cursor-pointer"
+                >
+                  Get started
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -208,7 +266,7 @@ export function LandingPage() {
                 onClick={() => (isAuthenticated ? handlePrimaryCta() : startSignIn())}
                 className="rounded-full px-6 shadow-[0_12px_32px_rgba(255,107,0,0.3)]"
               >
-                {isAuthenticated ? 'Enter workspace' : 'Get started'}
+                {heroPrimaryLabel}
               </Button>
               <a
                 href="#how-it-works"
@@ -419,7 +477,11 @@ export function LandingPage() {
       <FaqBand />
 
       {/* Band 7 — Breathing Solar-Amber Closing CTA & Enterprise Company Footer */}
-      <CompanyFooter isAuthenticated={isAuthenticated} onPrimaryCta={handlePrimaryCta} />
+      <CompanyFooter
+        isAuthenticated={isAuthenticated}
+        ctaLabel={isAuthenticated ? heroPrimaryLabel : undefined}
+        onPrimaryCta={handlePrimaryCta}
+      />
     </div>
   )
 }

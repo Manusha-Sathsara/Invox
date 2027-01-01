@@ -7,6 +7,7 @@ import type {
 } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { X, ChevronLeft, ChevronRight } from 'lucide-react'
+import { twMerge } from 'tailwind-merge'
 import { DURATION, EASE_DRAWER, EASE_OUT_EXPO, useAnimatedNumber } from '../lib/motion'
 import { SpotlightCard } from './motion/SpotlightCard'
 
@@ -47,7 +48,12 @@ export function Button({
   return (
     <button
       disabled={disabled}
-      className={`invox-press inline-flex items-center justify-center font-medium whitespace-nowrap transition-[background-color,color,border-color,opacity,transform] duration-[150ms] ease-[var(--ease-out)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${sizes[size]} ${variants[variant]} ${className}`}
+      className={twMerge(
+        'invox-press inline-flex items-center justify-center font-medium whitespace-nowrap transition-[background-color,color,border-color,opacity,transform] duration-[150ms] ease-[var(--ease-out)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+        sizes[size],
+        variants[variant],
+        className
+      )}
       {...props}
     >
       {children}
@@ -84,19 +90,19 @@ export function Field({
 }
 
 export function Input({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={`${controlBase} h-9 px-3 ${className}`} {...props} />
+  return <input className={twMerge(controlBase, 'h-9 px-3', className)} {...props} />
 }
 
 export function Select({ className = '', children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select className={`${controlBase} h-9 px-2.5 pr-8 cursor-pointer ${className}`} {...props}>
+    <select className={twMerge(controlBase, 'h-9 px-2.5 pr-8 cursor-pointer', className)} {...props}>
       {children}
     </select>
   )
 }
 
 export function Textarea({ className = '', ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className={`${controlBase} px-3 py-2 resize-y min-h-[76px] ${className}`} {...props} />
+  return <textarea className={twMerge(controlBase, 'px-3 py-2 resize-y min-h-[76px]', className)} {...props} />
 }
 
 // ─── Status Dot & Quiet Badge ────────────────────────────────────────────────

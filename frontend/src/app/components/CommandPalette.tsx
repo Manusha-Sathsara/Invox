@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Command } from 'cmdk'
 import { useNavigate } from 'react-router'
 import {
@@ -32,6 +33,18 @@ export function CommandPalette() {
     close()
     navigate(path)
   }
+
+  useEffect(() => {
+    if (!commandPaletteOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setCommandPaletteOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [commandPaletteOpen, setCommandPaletteOpen])
 
   if (!currentWorkspace || !commandPaletteOpen) return null
   const base = `/${currentWorkspace.slug}`

@@ -13,6 +13,7 @@ public class InvoxSecurityProperties {
 
     private TokenSource apimAssertion = TokenSource.withDefaults(null, "X-JWT-Assertion");
     private TokenSource workspaceToken = TokenSource.withDefaults("invox-tenant-service", "X-Workspace-Token");
+    private SuperAdminProperties superAdmin = new SuperAdminProperties();
     private long clockSkewSeconds = 30;
     private List<String> permitAllPaths = List.of("/actuator/health/**", "/actuator/info");
     private List<String> identityOnlyPaths = List.of();
@@ -32,6 +33,14 @@ public class InvoxSecurityProperties {
 
     public void setWorkspaceToken(TokenSource workspaceToken) {
         this.workspaceToken = workspaceToken != null ? workspaceToken : new TokenSource();
+    }
+
+    public SuperAdminProperties getSuperAdmin() {
+        return superAdmin;
+    }
+
+    public void setSuperAdmin(SuperAdminProperties superAdmin) {
+        this.superAdmin = superAdmin != null ? superAdmin : new SuperAdminProperties();
     }
 
     public long getClockSkewSeconds() {
@@ -143,6 +152,77 @@ public class InvoxSecurityProperties {
 
         public void setJwksCacheSeconds(long jwksCacheSeconds) {
             this.jwksCacheSeconds = jwksCacheSeconds;
+        }
+    }
+
+    /**
+     * Platform-level Super Admin authorization settings verified against {@code X-JWT-Assertion}.
+     * Defaults are strictly fail-closed: role + scope are both required and email bootstrap is disabled.
+     */
+    public static class SuperAdminProperties {
+
+        private String requiredRole = "InvoxSuperAdmin";
+        private String readScope = "invox:admin:read";
+        private String manageScope = "invox:admin:manage";
+        private boolean requireScopesWithRole = true;
+        private boolean allowEmailBootstrap = false;
+        private boolean requireEmailVerifiedForBootstrap = true;
+        private List<String> bootstrapEmails = List.of();
+
+        public String getRequiredRole() {
+            return requiredRole;
+        }
+
+        public void setRequiredRole(String requiredRole) {
+            this.requiredRole = requiredRole;
+        }
+
+        public String getReadScope() {
+            return readScope;
+        }
+
+        public void setReadScope(String readScope) {
+            this.readScope = readScope;
+        }
+
+        public String getManageScope() {
+            return manageScope;
+        }
+
+        public void setManageScope(String manageScope) {
+            this.manageScope = manageScope;
+        }
+
+        public boolean isRequireScopesWithRole() {
+            return requireScopesWithRole;
+        }
+
+        public void setRequireScopesWithRole(boolean requireScopesWithRole) {
+            this.requireScopesWithRole = requireScopesWithRole;
+        }
+
+        public boolean isAllowEmailBootstrap() {
+            return allowEmailBootstrap;
+        }
+
+        public void setAllowEmailBootstrap(boolean allowEmailBootstrap) {
+            this.allowEmailBootstrap = allowEmailBootstrap;
+        }
+
+        public boolean isRequireEmailVerifiedForBootstrap() {
+            return requireEmailVerifiedForBootstrap;
+        }
+
+        public void setRequireEmailVerifiedForBootstrap(boolean requireEmailVerifiedForBootstrap) {
+            this.requireEmailVerifiedForBootstrap = requireEmailVerifiedForBootstrap;
+        }
+
+        public List<String> getBootstrapEmails() {
+            return bootstrapEmails;
+        }
+
+        public void setBootstrapEmails(List<String> bootstrapEmails) {
+            this.bootstrapEmails = bootstrapEmails == null ? List.of() : List.copyOf(bootstrapEmails);
         }
     }
 }
