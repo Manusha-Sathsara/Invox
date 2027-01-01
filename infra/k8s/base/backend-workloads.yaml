@@ -1,0 +1,655 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tenant-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: tenant-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: invox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tenant-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tenant-service
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: invox
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tenant-service
+          image: invox-tenant-service:latest
+          ports:
+            - name: http
+              containerPort: 8081
+          envFrom:
+            - configMapRef:
+                name: invox-config
+            - secretRef:
+                name: invox-secrets
+          env:
+            - name: SERVER_PORT
+              value: "8081"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            failureThreshold: 24
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: certs
+              mountPath: /run/secrets/certs
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: certs
+          secret:
+            secretName: invox-certs
+            defaultMode: 288
+            items:
+              - key: apim-public.pem
+                path: apim-public.pem
+              - key: workspace-private.pem
+                path: workspace-private.pem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tenant-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: tenant-service
+    app.kubernetes.io/part-of: invox
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: tenant-service
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: customer-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: customer-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: invox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: customer-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: customer-service
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: invox
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: customer-service
+          image: invox-customer-service:latest
+          ports:
+            - name: http
+              containerPort: 8082
+          envFrom:
+            - configMapRef:
+                name: invox-config
+            - secretRef:
+                name: invox-secrets
+          env:
+            - name: SERVER_PORT
+              value: "8082"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            failureThreshold: 24
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: certs
+              mountPath: /run/secrets/certs
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: certs
+          secret:
+            secretName: invox-certs
+            defaultMode: 288
+            items:
+              - key: apim-public.pem
+                path: apim-public.pem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: customer-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: customer-service
+    app.kubernetes.io/part-of: invox
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: customer-service
+  ports:
+    - name: http
+      port: 8082
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: product-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: invox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: product-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: product-service
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: invox
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: product-service
+          image: invox-product-service:latest
+          ports:
+            - name: http
+              containerPort: 8083
+          envFrom:
+            - configMapRef:
+                name: invox-config
+            - secretRef:
+                name: invox-secrets
+          env:
+            - name: SERVER_PORT
+              value: "8083"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            failureThreshold: 24
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: certs
+              mountPath: /run/secrets/certs
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: certs
+          secret:
+            secretName: invox-certs
+            defaultMode: 288
+            items:
+              - key: apim-public.pem
+                path: apim-public.pem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: product-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: product-service
+    app.kubernetes.io/part-of: invox
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: product-service
+  ports:
+    - name: http
+      port: 8083
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invoice-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: invoice-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: invox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: invoice-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: invoice-service
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: invox
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: invoice-service
+          image: invox-invoice-service:latest
+          ports:
+            - name: http
+              containerPort: 8084
+          envFrom:
+            - configMapRef:
+                name: invox-config
+            - secretRef:
+                name: invox-secrets
+          env:
+            - name: SERVER_PORT
+              value: "8084"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            failureThreshold: 24
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: certs
+              mountPath: /run/secrets/certs
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: certs
+          secret:
+            secretName: invox-certs
+            defaultMode: 288
+            items:
+              - key: apim-public.pem
+                path: apim-public.pem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: invoice-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: invoice-service
+    app.kubernetes.io/part-of: invox
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: invoice-service
+  ports:
+    - name: http
+      port: 8084
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: payment-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: invox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payment-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: payment-service
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: invox
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: payment-service
+          image: invox-payment-service:latest
+          ports:
+            - name: http
+              containerPort: 8085
+          envFrom:
+            - configMapRef:
+                name: invox-config
+            - secretRef:
+                name: invox-secrets
+          env:
+            - name: SERVER_PORT
+              value: "8085"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            failureThreshold: 24
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: certs
+              mountPath: /run/secrets/certs
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: certs
+          secret:
+            secretName: invox-certs
+            defaultMode: 288
+            items:
+              - key: apim-public.pem
+                path: apim-public.pem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: payment-service
+    app.kubernetes.io/part-of: invox
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: payment-service
+  ports:
+    - name: http
+      port: 8085
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-pdf-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: notification-pdf-service
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: invox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: notification-pdf-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: notification-pdf-service
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: invox
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: notification-pdf-service
+          image: invox-notification-pdf-service:latest
+          ports:
+            - name: http
+              containerPort: 8086
+          envFrom:
+            - configMapRef:
+                name: invox-config
+            - secretRef:
+                name: invox-secrets
+          env:
+            - name: SERVER_PORT
+              value: "8086"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 150m
+              memory: 384Mi
+            limits:
+              cpu: 750m
+              memory: 768Mi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            failureThreshold: 24
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: certs
+              mountPath: /run/secrets/certs
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: certs
+          secret:
+            secretName: invox-certs
+            defaultMode: 288
+            items:
+              - key: apim-public.pem
+                path: apim-public.pem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-pdf-service
+  namespace: invox
+  labels:
+    app.kubernetes.io/name: notification-pdf-service
+    app.kubernetes.io/part-of: invox
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: notification-pdf-service
+  ports:
+    - name: http
+      port: 8086
+      targetPort: http

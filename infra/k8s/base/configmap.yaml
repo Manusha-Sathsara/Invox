@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: invox-config
+  namespace: invox
+data:
+  DB_URL: "jdbc:postgresql://postgres.invox.svc.cluster.local:5432/invox_db"
+  TENANT_JWKS_URI: "http://tenant-service.invox.svc.cluster.local:8081/.well-known/jwks.json"
+  TENANT_SERVICE_URL: "http://tenant-service.invox.svc.cluster.local:8081"
+  INVOICE_SERVICE_URL: "http://invoice-service.invox.svc.cluster.local:8084"
+  APIM_ASSERTION_ISSUER: "wso2.org/products/am"
+  APIM_ASSERTION_PUBLIC_KEY_PATH: "/run/secrets/certs/apim-public.pem"
+  WORKSPACE_TOKEN_ISSUER: "invox-tenant-service"
+  WORKSPACE_TOKEN_TTL_SECONDS: "300"
+  WORKSPACE_TOKEN_PRIVATE_KEY_PATH: "/run/secrets/certs/workspace-private.pem"
+  INVOX_SUPER_ADMIN_ROLE: "InvoxSuperAdmin"
+  INVOX_SUPER_ADMIN_READ_SCOPE: "invox:admin:read"
+  INVOX_SUPER_ADMIN_MANAGE_SCOPE: "invox:admin:manage"
+  INVOX_SUPER_ADMIN_REQUIRE_SCOPES: "true"
+  INVOX_SUPER_ADMIN_ALLOW_EMAIL_BOOTSTRAP: "false"
+  INVOX_SUPER_ADMIN_REQUIRE_EMAIL_VERIFIED: "true"
+  FRONTEND_URL: "http://invox.local"
+  SMTP_HOST: "mailpit.invox.svc.cluster.local"
+  SMTP_PORT: "1025"
+  SMTP_AUTH: "false"
+  SMTP_STARTTLS: "false"
+  SMTP_STARTTLS_REQUIRED: "false"
+  MAIL_ENABLED: "false"
+  MAIL_HEALTH_ENABLED: "false"
+  MAIL_FROM: "no-reply@invox.local"

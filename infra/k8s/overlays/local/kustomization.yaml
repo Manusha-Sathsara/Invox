@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - postgres.yaml
+  - mailpit.yaml
+  - local-secrets.yaml
+  - network-policy-local.yaml
+  - ingress.yaml
+
+patches:
+  - path: configmap-patch.yaml
+  - target:
+      kind: Deployment
+      labelSelector: "app.kubernetes.io/part-of=invox"
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
