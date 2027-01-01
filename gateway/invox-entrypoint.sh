@@ -8,6 +8,18 @@ APIM_HOME="${WSO2_SERVER_HOME:-/home/wso2carbon/wso2am-4.7.0}"
 DEPLOYMENT_TOML="${APIM_HOME}/repository/conf/deployment.toml"
 SECURITY_DIR="${APIM_HOME}/repository/resources/security"
 
+# Escape backslash and double-quote for TOML basic strings; reject embedded newlines
+escape_toml() {
+    case "$1" in
+        *"
+"*)
+            echo "ERROR: Newlines are forbidden in TOML configuration values." >&2
+            exit 1
+            ;;
+    esac
+    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
 # 1. Fail-closed CORS validation (NEVER allow wildcard '*')
 RAW_ORIGINS="${CORS_ALLOWED_ORIGINS:-http://localhost:5173,https://localhost:9443}"
 TOML_ORIGINS=""
@@ -22,10 +34,11 @@ for raw_origin in ${RAW_ORIGINS}; do
         echo "ERROR: Wildcard '*' is forbidden in CORS_ALLOWED_ORIGINS." >&2
         exit 1
     fi
+    escaped_origin=$(escape_toml "${origin}")
     if [ -n "${TOML_ORIGINS}" ]; then
-        TOML_ORIGINS="${TOML_ORIGINS}, \"${origin}\""
+        TOML_ORIGINS="${TOML_ORIGINS}, \"${escaped_origin}\""
     else
-        TOML_ORIGINS="\"${origin}\""
+        TOML_ORIGINS="\"${escaped_origin}\""
     fi
 done
 IFS="${OLD_IFS}"
@@ -39,10 +52,15 @@ fi
 # Supports either a mounted file (WSO2_KEYSTORE_PATH) or base64-encoded secret (WSO2_KEYSTORE_B64) for ACA.
 if [ -n "${WSO2_KEYSTORE_B64:-}" ] && [ -z "${WSO2_KEYSTORE_PATH:-}" ]; then
     WSO2_KEYSTORE_PATH="/tmp/invox-apim.p12"
-    printf '%s' "${WSO2_KEYSTORE_B64}" | base64 -d > "${WSO2_KEYSTORE_PATH}"
+    if ! printf '%s' "${WSO2_KEYSTORE_B64}" | base64 -d > "${WSO2_KEYSTORE_PATH}" || [ ! -s "${WSO2_KEYSTORE_PATH}" ]; then
+        echo "ERROR: Failed decoding WSO2_KEYSTORE_B64 into a non-empty keystore file." >&2
+        exit 1
+    fi
     chmod 600 "${WSO2_KEYSTORE_PATH}"
 fi
+
 CUSTOM_KEYSTORE_TOML=""
+STRIP_KEYSTORE="0"
 if [ -n "${WSO2_KEYSTORE_PATH:-}" ] && [ -f "${WSO2_KEYSTORE_PATH}" ]; then
     KEYSTORE_FILE=$(basename "${WSO2_KEYSTORE_PATH}")
     KEYSTORE_TYPE="${WSO2_KEYSTORE_TYPE:-PKCS12}"
@@ -53,25 +71,54 @@ if [ -n "${WSO2_KEYSTORE_PATH:-}" ] && [ -f "${WSO2_KEYSTORE_PATH}" ]; then
     cp "${WSO2_KEYSTORE_PATH}" "${SECURITY_DIR}/${KEYSTORE_FILE}"
     chmod 600 "${SECURITY_DIR}/${KEYSTORE_FILE}"
 
+    ESC_KS_FILE=$(escape_toml "${KEYSTORE_FILE}")
+    ESC_KS_TYPE=$(escape_toml "${KEYSTORE_TYPE}")
+    ESC_KS_PASS=$(escape_toml "${KEYSTORE_PASS}")
+    ESC_KS_ALIAS=$(escape_toml "${KEYSTORE_ALIAS}")
+    ESC_KEY_PASS=$(escape_toml "${KEY_PASS}")
+    STRIP_KEYSTORE="1"
+
     CUSTOM_KEYSTORE_TOML="
 [keystore.primary]
-file_name = \"${KEYSTORE_FILE}\"
-type = \"${KEYSTORE_TYPE}\"
-password = \"${KEYSTORE_PASS}\"
-alias = \"${KEYSTORE_ALIAS}\"
-key_password = \"${KEY_PASS}\"
+file_name = \"${ESC_KS_FILE}\"
+type = \"${ESC_KS_TYPE}\"
+password = \"${ESC_KS_PASS}\"
+alias = \"${ESC_KS_ALIAS}\"
+key_password = \"${ESC_KEY_PASS}\"
 "
 fi
 
-# 3. Strip any existing conflicting TOML sections cleanly before appending Invox hardened config
-if [ -f "${DEPLOYMENT_TOML}" ]; then
-    STRIP_KEYSTORE="0"
-    if [ -n "${CUSTOM_KEYSTORE_TOML}" ]; then
-        STRIP_KEYSTORE="1"
-    fi
+# 3. Optional custom Gateway vhost (required on Azure Container Apps so deploy-revision accepts ACA FQDN)
+CUSTOM_VHOST_TOML=""
+STRIP_GW_ENV="0"
+if [ -n "${GATEWAY_VHOST:-}" ] && [ "${GATEWAY_VHOST}" != "localhost" ]; then
+    ESC_VHOST=$(escape_toml "${GATEWAY_VHOST}")
+    STRIP_GW_ENV="1"
+    CUSTOM_VHOST_TOML="
+[[apim.gateway.environment]]
+name = \"Default\"
+type = \"hybrid\"
+gateway_type = \"Regular\"
+provider = \"wso2\"
+display_in_api_console = true
+description = \"Invox Default Gateway\"
+show_as_token_endpoint_url = true
+service_url = \"https://localhost:\${mgt.transport.https.port}/services/\"
+username = \"\${admin.username}\"
+password = \"\${admin.password}\"
+ws_endpoint = \"ws://localhost:9099\"
+wss_endpoint = \"wss://localhost:8099\"
+http_endpoint = \"http://${ESC_VHOST}\"
+https_endpoint = \"https://${ESC_VHOST}\"
+websub_event_receiver_http_endpoint = \"http://localhost:9021\"
+websub_event_receiver_https_endpoint = \"https://localhost:8021\"
+"
+fi
 
+# 4. Strip conflicting TOML sections cleanly before appending Invox hardened config
+if [ -f "${DEPLOYMENT_TOML}" ]; then
     TMP_TOML="/tmp/invox-deployment.toml"
-    awk -v strip_ks="${STRIP_KEYSTORE}" '
+    awk -v strip_ks="${STRIP_KEYSTORE}" -v strip_gw="${STRIP_GW_ENV}" '
         /^# --- INVOX HARDENED CONFIG START ---/ { skip_block = 1; next }
         /^# --- INVOX HARDENED CONFIG END ---/   { skip_block = 0; next }
         skip_block { next }
@@ -79,7 +126,8 @@ if [ -f "${DEPLOYMENT_TOML}" ]; then
             if ($0 ~ /^\[apim\.cors\][[:space:]]*$/ ||
                 $0 ~ /^\[apim\.jwt\][[:space:]]*$/ ||
                 $0 ~ /^\[apim\.jwt\.gateway_generator\][[:space:]]*$/ ||
-                (strip_ks == "1" && $0 ~ /^\[keystore\.primary\][[:space:]]*$/)) {
+                (strip_ks == "1" && $0 ~ /^\[keystore\.primary\][[:space:]]*$/) ||
+                (strip_gw == "1" && $0 ~ /^\[\[apim\.gateway\.environment\]\][[:space:]]*$/)) {
                 skip_section = 1
                 next
             } else {
@@ -122,16 +170,33 @@ allow_headers = [
 ]
 expose_headers = ["ETag", "X-Correlation-Id", "Content-Disposition"]
 allow_credentials = false
+${CUSTOM_VHOST_TOML}
 ${CUSTOM_KEYSTORE_TOML}
 # --- INVOX HARDENED CONFIG END ---
 EOF
 
-    mv "${TMP_TOML}" "${DEPLOYMENT_TOML}"
+    cp "${TMP_TOML}" "${DEPLOYMENT_TOML}"
+    rm -f "${TMP_TOML}"
 fi
 
-# 4. Optional idempotent auto-bootstrap (re-publishes Key Manager, InvoxWebApp & 8 APIs after boot)
+# 5. Optional idempotent auto-bootstrap with bounded retry loop (survives transient webapp warmup races)
 if [ "${INVOX_AUTO_BOOTSTRAP:-false}" = "true" ]; then
-    /home/wso2carbon/bootstrap-apim.sh >/tmp/invox-bootstrap.log 2>&1 &
+    (
+        attempt=1
+        max_retries=5
+        while [ "${attempt}" -le "${max_retries}" ]; do
+            echo "[invox-entrypoint] Auto-bootstrap attempt ${attempt}/${max_retries}..."
+            if /home/wso2carbon/bootstrap-apim.sh; then
+                echo "[invox-entrypoint] Auto-bootstrap succeeded on attempt ${attempt}."
+                exit 0
+            fi
+            echo "[invox-entrypoint] Auto-bootstrap attempt ${attempt} failed; retrying in 15s..." >&2
+            attempt=$((attempt + 1))
+            sleep 15
+        done
+        echo "[invox-entrypoint] ERROR: Auto-bootstrap failed after ${max_retries} attempts." >&2
+        exit 1
+    ) >/tmp/invox-bootstrap.log 2>&1 &
 fi
 
 # Delegate cleanly to the stock WSO2 base image entrypoint

@@ -9,16 +9,30 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# PowerShell 5.1-safe native az query wrapper (prevents stderr 2>$null NativeCommandError)
+function Invoke-AzQuery([string[]]$AzArgs) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & az @AzArgs 2>$null
+        if ($LASTEXITCODE -ne 0) { return $null }
+        return ($out -join "`n").Trim()
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
 if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
     Write-Host "Azure CLI (az) is not installed. Install via: winget install Microsoft.AzureCLI" -ForegroundColor Red
     exit 1
 }
 
-$account = az account show --output json 2>$null | ConvertFrom-Json
-if (-not $account -or -not $account.id) {
+$accountJson = Invoke-AzQuery @("account", "show", "--output", "json")
+if ([string]::IsNullOrWhiteSpace($accountJson)) {
     Write-Host "Not signed in to Azure CLI. Run 'az login' first." -ForegroundColor Red
     exit 1
 }
+$account = $accountJson | ConvertFrom-Json
 
 $subId = $account.id
 $startDate = (Get-Date -Day 1).ToString("yyyy-MM-dd")
@@ -65,8 +79,15 @@ $tmpJson = [System.IO.Path]::GetTempFileName()
 try {
     [System.IO.File]::WriteAllText($tmpJson, $body, (New-Object System.Text.UTF8Encoding($false)))
     $uri = "https://management.azure.com/subscriptions/$subId/providers/Microsoft.Consumption/budgets/${BudgetName}?api-version=2023-11-01"
-    az rest --method put --uri $uri --body "@$tmpJson" --output none
-    if ($LASTEXITCODE -ne 0) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        az rest --method put --uri $uri --body "@$tmpJson" --output none
+        $restExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($restExit -ne 0) {
         Write-Host ""
         Write-Host "NOTE: Some Azure for Students offers restrict API budget creation." -ForegroundColor Yellow
         Write-Host "Create the exact same `$20 / `$50 / `$80 alerts in Azure Portal:" -ForegroundColor Yellow

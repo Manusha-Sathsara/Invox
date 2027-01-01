@@ -22,7 +22,7 @@ RUN sed -i 's/\r$//' /home/wso2carbon/invox-entrypoint.sh /home/wso2carbon/boots
     chmod 755 /home/wso2carbon/invox-entrypoint.sh /home/wso2carbon/bootstrap-apim.sh && \
     chown -R wso2carbon:wso2 /home/wso2carbon/invox-apis /home/wso2carbon/invox-entrypoint.sh /home/wso2carbon/bootstrap-apim.sh
 
-USER 802
+USER 10001:10001
 
 # Default strict local CORS (override with https://invox-orpin.vercel.app in production; '*' is rejected)
 ENV CORS_ALLOWED_ORIGINS="http://localhost:5173,https://localhost:9443" \

@@ -38,8 +38,32 @@ $ErrorActionPreference = "Stop"
 function ConvertFrom-SecureStringPlain([SecureString]$Secret) {
     if ($null -eq $Secret) { return "" }
     $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secret)
-    try { return [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr) }
+    try { return [System.Runtime.InteropServices.Marshal]::PtrToStringUni($bstr) }
     finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+
+# PowerShell 5.1-safe native az helpers (prevent stderr 2>$null NativeCommandError under Stop)
+function Invoke-AzProbe([string[]]$AzArgs) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & az @AzArgs *>$null
+        return ($LASTEXITCODE -eq 0)
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+function Invoke-AzQuery([string[]]$AzArgs) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & az @AzArgs 2>$null
+        if ($LASTEXITCODE -ne 0) { return $null }
+        return ($out -join "`n").Trim()
+    } finally {
+        $ErrorActionPreference = $prev
+    }
 }
 
 function Format-YamlBlock([string]$Text, [int]$Indent = 10) {
@@ -58,11 +82,12 @@ if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-$account = az account show --output json 2>$null | ConvertFrom-Json
-if (-not $account -or -not $account.id) {
+$accountJson = Invoke-AzQuery @("account", "show", "--output", "json")
+if ([string]::IsNullOrWhiteSpace($accountJson)) {
     Write-Host "Not signed in to Azure CLI. Run 'az login' first." -ForegroundColor Red
     exit 1
 }
+$account = $accountJson | ConvertFrom-Json
 
 $ownerLower = $GhcrOwner.ToLowerInvariant()
 $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -102,14 +127,13 @@ $mailEnabled = if ([string]::IsNullOrWhiteSpace($SmtpHost)) { "false" } else { "
 
 # 1. Ensure Container Apps CLI extension and providers
 Write-Host "`n=== 1. Ensuring Azure CLI containerapp extension & Resource Group '$ResourceGroup' ===" -ForegroundColor Cyan
-az extension add --name containerapp --upgrade --only-show-errors 2>$null
+[void](Invoke-AzProbe @("extension", "add", "--name", "containerapp", "--upgrade", "--only-show-errors"))
 az group create --name $ResourceGroup --location $Location --output none
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
-# 2. Provision PostgreSQL Flexible Server (Standard_B1ms burstable, stoppable for hibernation)
+# 2. Provision PostgreSQL Flexible Server (Standard_B1ms burstable, TLS + Azure Services access)
 Write-Host "`n=== 2. Provisioning Azure PostgreSQL Flexible Server '$PgServerName' (Standard_B1ms) ===" -ForegroundColor Cyan
-$pgExists = az postgres flexible-server show --resource-group $ResourceGroup --name $PgServerName --output none 2>$null
-if ($LASTEXITCODE -ne 0) {
+if (-not (Invoke-AzProbe @("postgres", "flexible-server", "show", "--resource-group", $ResourceGroup, "--name", $PgServerName, "--output", "none"))) {
     az postgres flexible-server create `
         --resource-group $ResourceGroup `
         --name $PgServerName `
@@ -120,7 +144,7 @@ if ($LASTEXITCODE -ne 0) {
         --tier Burstable `
         --version 16 `
         --storage-size 32 `
-        --public-access None `
+        --public-access 0.0.0.0 `
         --yes `
         --output none
     if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -160,11 +184,7 @@ if ($psql -and (Test-Path $initSqlPath)) {
         if ($LASTEXITCODE -ne 0) { throw "Schema bootstrap SQL failed." }
     } finally {
         $env:PGPASSWORD = $null
-        az postgres flexible-server firewall-rule delete `
-            --resource-group $ResourceGroup `
-            --name $PgServerName `
-            --rule-name $tempRule `
-            --yes --output none 2>$null
+        [void](Invoke-AzProbe @("postgres", "flexible-server", "firewall-rule", "delete", "--resource-group", $ResourceGroup, "--name", $PgServerName, "--rule-name", $tempRule, "--yes", "--output", "none"))
     }
 } else {
     Write-Host "psql not on PATH — Flyway (create-schemas: true) will initialize schemas on service startup." -ForegroundColor Gray
@@ -172,8 +192,8 @@ if ($psql -and (Test-Path $initSqlPath)) {
 
 # 3. Log Analytics + Container Apps Environment
 Write-Host "`n=== 3. Creating Log Analytics Workspace & ACA Environment '$AcaEnvName' ===" -ForegroundColor Cyan
-$lawId = az monitor log-analytics workspace show --resource-group $ResourceGroup --workspace-name $LogWorkspaceName --query customerId -o tsv 2>$null
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($lawId)) {
+$lawId = Invoke-AzQuery @("monitor", "log-analytics", "workspace", "show", "--resource-group", $ResourceGroup, "--workspace-name", $LogWorkspaceName, "--query", "customerId", "-o", "tsv")
+if ([string]::IsNullOrWhiteSpace($lawId)) {
     az monitor log-analytics workspace create `
         --resource-group $ResourceGroup `
         --workspace-name $LogWorkspaceName `
@@ -185,8 +205,7 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($lawId)) {
 }
 $lawKey = (az monitor log-analytics workspace get-shared-keys --resource-group $ResourceGroup --workspace-name $LogWorkspaceName --query primarySharedKey -o tsv).Trim()
 
-$envExists = az containerapp env show --resource-group $ResourceGroup --name $AcaEnvName --output none 2>$null
-if ($LASTEXITCODE -ne 0) {
+if (-not (Invoke-AzProbe @("containerapp", "env", "show", "--resource-group", $ResourceGroup, "--name", $AcaEnvName, "--output", "none"))) {
     az containerapp env create `
         --resource-group $ResourceGroup `
         --name $AcaEnvName `
@@ -205,11 +224,10 @@ function Deploy-ContainerAppFromYaml([string]$AppName, [string]$YamlContent) {
     $tmpFile = Join-Path ([System.IO.Path]::GetTempPath()) ("invox-aca-" + $AppName + "-" + [Guid]::NewGuid().ToString("N") + ".yaml")
     try {
         [System.IO.File]::WriteAllText($tmpFile, $YamlContent, (New-Object System.Text.UTF8Encoding($false)))
-        $exists = az containerapp show --resource-group $ResourceGroup --name $AppName --output none 2>$null
-        if ($LASTEXITCODE -eq 0) {
+        if (Invoke-AzProbe @("containerapp", "show", "--resource-group", $ResourceGroup, "--name", $AppName, "--output", "none")) {
             az containerapp update --resource-group $ResourceGroup --name $AppName --yaml $tmpFile --output none
         } else {
-            az containerapp create --resource-group $ResourceGroup --name $AppName --environment $AcaEnvName --yaml $tmpFile --output none
+            az containerapp create --resource-group $ResourceGroup --name $AppName --yaml $tmpFile --output none
         }
         if ($LASTEXITCODE -ne 0) { throw "Failed deploying Container App '$AppName'." }
         Write-Host "  [READY] $AppName (minReplicas=0, maxReplicas=1)" -ForegroundColor Green
@@ -355,6 +373,23 @@ $extraEnv
         volumeMounts:
           - volumeName: certs
             mountPath: /run/secrets/certs
+        probes:
+          - type: Startup
+            httpGet:
+              path: /actuator/health/liveness
+              port: $($def.Port)
+            periodSeconds: 5
+            failureThreshold: 24
+          - type: Readiness
+            httpGet:
+              path: /actuator/health/readiness
+              port: $($def.Port)
+            periodSeconds: 10
+          - type: Liveness
+            httpGet:
+              path: /actuator/health/liveness
+              port: $($def.Port)
+            periodSeconds: 20
     scale:
       minReplicas: 0
       maxReplicas: 1

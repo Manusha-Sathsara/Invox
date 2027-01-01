@@ -7,6 +7,30 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# PowerShell 5.1-safe native az probe & query helpers (prevents stderr 2>$null NativeCommandError)
+function Invoke-AzProbe([string[]]$AzArgs) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & az @AzArgs *>$null
+        return ($LASTEXITCODE -eq 0)
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+function Invoke-AzQuery([string[]]$AzArgs) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & az @AzArgs 2>$null
+        if ($LASTEXITCODE -ne 0) { return $null }
+        return ($out -join "`n").Trim()
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
 if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
     Write-Host "Azure CLI (az) is not installed." -ForegroundColor Red
     exit 1
@@ -25,16 +49,16 @@ $apps = @(
 )
 
 foreach ($app in $apps) {
-    $exists = az containerapp show --resource-group $ResourceGroup --name $app --output none 2>$null
-    if ($LASTEXITCODE -eq 0) {
+    if (Invoke-AzProbe @("containerapp", "show", "--resource-group", $ResourceGroup, "--name", $app, "--output", "none")) {
         az containerapp update --resource-group $ResourceGroup --name $app --min-replicas 0 --output none
+        if ($LASTEXITCODE -ne 0) { exit 1 }
         Write-Host "  [SCALE-0] $app (minReplicas = 0)" -ForegroundColor Green
     }
 }
 
-$pgState = az postgres flexible-server show --resource-group $ResourceGroup --name $PgServerName --query state -o tsv 2>$null
-if ($LASTEXITCODE -eq 0) {
-    if ($pgState.Trim() -ne "Stopped") {
+$pgState = Invoke-AzQuery @("postgres", "flexible-server", "show", "--resource-group", $ResourceGroup, "--name", $PgServerName, "--query", "state", "-o", "tsv")
+if (-not [string]::IsNullOrWhiteSpace($pgState)) {
+    if ($pgState -ne "Stopped") {
         Write-Host "Stopping Azure PostgreSQL Flexible Server '$PgServerName' (cuts DB compute billing to `$0)..." -ForegroundColor Cyan
         az postgres flexible-server stop --resource-group $ResourceGroup --name $PgServerName --output none
         if ($LASTEXITCODE -ne 0) { exit 1 }

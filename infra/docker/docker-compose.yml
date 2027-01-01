@@ -1,17 +1,20 @@
 # Invox Local Full-Stack Docker Compose
 #
-# Default stack (Postgres 16 + Mailpit + all 6 Spring Boot microservices):
-#   docker compose -f infra/docker/docker-compose.yml up -d --build
+# Recommended usage from repository root (loads root .env automatically):
+#   docker compose up -d --build
+#   docker compose --profile frontend --profile gateway up -d --build
 #
-# Include containerized React SPA (port 5173) and/or WSO2 APIM 4.7.0 (ports 8280/8243/9443):
-#   docker compose -f infra/docker/docker-compose.yml --profile frontend --profile gateway up -d --build
+# Direct invocation from anywhere:
+#   docker compose --env-file .env -f infra/docker/docker-compose.yml up -d --build
 
 x-invox-service: &invox-service
   env_file:
     - path: ../../.env
       required: false
   volumes:
-    - ../../gateway/certs:/run/secrets/certs:ro
+    # Least-privilege: downstream services mount ONLY the APIM public verification cert.
+    # tenant-service additionally mounts workspace-private.pem below.
+    - ../../gateway/certs/apim-public.pem:/run/secrets/certs/apim-public.pem:ro
   read_only: true
   tmpfs:
     - /tmp:size=128m
@@ -31,14 +34,14 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-invox_db}
       POSTGRES_USER: ${DB_USERNAME:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${DB_PASSWORD:-}}
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
       - invox_pg_data:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres} -d ${DB_NAME:-invox_db}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -68,11 +71,13 @@ services:
         SERVER_PORT: "8081"
     ports:
       - "8081:8081"
+    volumes:
+      - ../../gateway/certs/apim-public.pem:/run/secrets/certs/apim-public.pem:ro
+      - ../../gateway/certs/workspace-private.pem:/run/secrets/certs/workspace-private.pem:ro
     environment:
       SERVER_PORT: "8081"
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
       DB_USERNAME: ${DB_USERNAME:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:-}
       WORKSPACE_TOKEN_PRIVATE_KEY_PATH: /run/secrets/certs/workspace-private.pem
       WORKSPACE_TOKEN_TTL_SECONDS: ${WORKSPACE_TOKEN_TTL_SECONDS:-300}
       APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
@@ -108,7 +113,6 @@ services:
       SERVER_PORT: "8082"
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
       DB_USERNAME: ${DB_USERNAME:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:-}
       APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
       APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
       TENANT_JWKS_URI: http://tenant-service:8081/.well-known/jwks.json
@@ -133,7 +137,6 @@ services:
       SERVER_PORT: "8083"
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
       DB_USERNAME: ${DB_USERNAME:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:-}
       APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
       APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
       TENANT_JWKS_URI: http://tenant-service:8081/.well-known/jwks.json
@@ -158,7 +161,6 @@ services:
       SERVER_PORT: "8084"
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
       DB_USERNAME: ${DB_USERNAME:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:-}
       APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
       APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
       TENANT_JWKS_URI: http://tenant-service:8081/.well-known/jwks.json
@@ -184,7 +186,6 @@ services:
       SERVER_PORT: "8085"
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
       DB_USERNAME: ${DB_USERNAME:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:-}
       APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
       APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
       TENANT_JWKS_URI: http://tenant-service:8081/.well-known/jwks.json
@@ -212,7 +213,6 @@ services:
       SERVER_PORT: "8086"
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
       DB_USERNAME: ${DB_USERNAME:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:-}
       APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
       APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
       TENANT_JWKS_URI: http://tenant-service:8081/.well-known/jwks.json
@@ -271,8 +271,6 @@ services:
     environment:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,https://localhost:9443}
       INVOX_AUTO_BOOTSTRAP: ${INVOX_AUTO_BOOTSTRAP:-true}
-      WSO2_ADMIN_USER: ${WSO2_ADMIN_USER:-}
-      WSO2_ADMIN_PASSWORD: ${WSO2_ADMIN_PASSWORD:-}
       ASGARDEO_ORG: ${ASGARDEO_ORG:-invox}
       ASGARDEO_CLIENT_ID: ${ASGARDEO_CLIENT_ID:-ngkzdr_MqLyTWSyjV6kh4xyB29wa}
       GATEWAY_VHOST: localhost
