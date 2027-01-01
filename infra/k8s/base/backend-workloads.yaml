@@ -42,6 +42,8 @@ spec:
           env:
             - name: SERVER_PORT
               value: "8081"
+            - name: WORKSPACE_TOKEN_PRIVATE_KEY_PATH
+              value: "/run/secrets/certs/workspace-private.pem"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
