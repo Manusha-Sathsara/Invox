@@ -75,6 +75,7 @@ const WS_TOKEN_KEY = 'invox_workspace_token'
 const WS_EXP_KEY = 'invox_workspace_token_exp'
 const WS_SLUG_KEY = 'invox_workspace_slug'
 const THEME_KEY = 'invox_theme'
+const AUTH_SYNC_CHANNEL = 'invox-auth-sync'
 
 function clearStoredAuth() {
   sessionStorage.removeItem(AUTH_FLAG_KEY)
@@ -187,6 +188,79 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const suspendedSlugsRef = useRef<Set<string>>(new Set())
   const wsRefreshPromiseRef = useRef<Promise<string> | null>(null)
   const skipNextAuthEffectRef = useRef(false)
+  const authChannelRef = useRef<BroadcastChannel | null>(null)
+
+  // Same-origin tab-to-tab session sync via BroadcastChannel (tokens stay strictly in sessionStorage — never localStorage)
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return
+    const channel = new BroadcastChannel(AUTH_SYNC_CHANNEL)
+    authChannelRef.current = channel
+
+    channel.onmessage = (event: MessageEvent) => {
+      const msg = event.data
+      if (!msg || typeof msg !== 'object') return
+
+      if (msg.type === 'INVOX_AUTH_PING') {
+        if (!hasValidStoredSession()) return
+        const accessToken = sessionStorage.getItem(ACCESS_TOKEN_KEY)
+        if (!accessToken) return
+        channel.postMessage({
+          type: 'INVOX_AUTH_STATE',
+          accessToken,
+          idToken: sessionStorage.getItem(ID_TOKEN_KEY) || undefined,
+          userRaw: sessionStorage.getItem(USER_KEY) || undefined,
+        })
+      } else if (msg.type === 'INVOX_AUTH_STATE') {
+        if (hasValidStoredSession() || typeof msg.accessToken !== 'string' || !msg.accessToken) return
+        const claims = parseJwt(msg.accessToken)
+        if (!claims || (typeof claims.exp === 'number' && claims.exp * 1000 <= Date.now() + 15_000)) {
+          return
+        }
+        sessionStorage.setItem(ACCESS_TOKEN_KEY, msg.accessToken)
+        if (typeof msg.idToken === 'string' && msg.idToken) {
+          sessionStorage.setItem(ID_TOKEN_KEY, msg.idToken)
+        }
+        sessionStorage.setItem(AUTH_FLAG_KEY, 'true')
+        let syncedUser: AppUser | null = null
+        if (typeof msg.userRaw === 'string') {
+          try {
+            syncedUser = JSON.parse(msg.userRaw) as AppUser
+          } catch {
+            syncedUser = null
+          }
+        }
+        const resolvedUser = syncedUser || userFromClaims(parseJwt(msg.idToken || msg.accessToken) || claims)
+        sessionStorage.setItem(USER_KEY, JSON.stringify(resolvedUser))
+        setCurrentUser(resolvedUser)
+        setIdentityChecked(false)
+        setIsAuthenticated(true)
+      } else if (msg.type === 'INVOX_AUTH_LOGOUT') {
+        setIsAuthenticated(false)
+        setCurrentUser(null)
+        setSuperAdminEligible(false)
+        setSuperAdminActive(false)
+        setIdentityError(false)
+        setSuspendedWorkspaceNotice(null)
+        suspendedSlugsRef.current.clear()
+        workspacesRef.current = []
+        setWorkspaces([])
+        setCurrentWorkspace(null)
+        setPendingInvites([])
+        currentSlugRef.current = null
+        clearStoredAuth()
+        sessionStorage.clear()
+      }
+    }
+
+    if (!hasValidStoredSession()) {
+      channel.postMessage({ type: 'INVOX_AUTH_PING' })
+    }
+
+    return () => {
+      authChannelRef.current = null
+      channel.close()
+    }
+  }, [])
 
   const setDark = useCallback((dark: boolean) => {
     setIsDark(dark)
@@ -587,6 +661,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setIdentityChecked(false)
       skipNextAuthEffectRef.current = true
       setIsAuthenticated(true)
+      authChannelRef.current?.postMessage({
+        type: 'INVOX_AUTH_STATE',
+        accessToken,
+        idToken,
+        userRaw: JSON.stringify(user),
+      })
 
       const identity = await refreshIdentity()
       if (!identity || identity.superAdminEligible) {
@@ -625,6 +705,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     currentSlugRef.current = null
     clearStoredAuth()
     sessionStorage.clear()
+    authChannelRef.current?.postMessage({ type: 'INVOX_AUTH_LOGOUT' })
     if (idTokenHint) {
       const logoutParams = new URLSearchParams({
         id_token_hint: idTokenHint,

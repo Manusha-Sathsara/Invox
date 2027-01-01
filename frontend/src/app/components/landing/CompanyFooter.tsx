@@ -3,15 +3,16 @@ import { Link } from 'react-router'
 import { ArrowRight } from 'lucide-react'
 import { toast } from 'sonner'
 import { InvoxLogo } from '../InvoxLogo'
-import { Button, StatusDot } from '../UiPrimitives'
+import { Button } from '../UiPrimitives'
 import { AmbientBackdrop } from '../motion/AmbientBackdrop'
 
 interface CompanyFooterProps {
   isAuthenticated: boolean
+  ctaLabel?: string
   onPrimaryCta: () => void
 }
 
-export function CompanyFooter({ isAuthenticated, onPrimaryCta }: CompanyFooterProps) {
+export function CompanyFooter({ isAuthenticated, ctaLabel, onPrimaryCta }: CompanyFooterProps) {
   const [email, setEmail] = useState('')
 
   const handleSubscribe = (e: React.FormEvent) => {
@@ -50,7 +51,7 @@ export function CompanyFooter({ isAuthenticated, onPrimaryCta }: CompanyFooterPr
               onClick={onPrimaryCta}
               className="rounded-full px-7 shadow-[0_12px_36px_rgba(255,107,0,0.34)]"
             >
-              {isAuthenticated ? 'Open workspace' : 'Get started free'}
+              {ctaLabel || (isAuthenticated ? 'Open dashboard' : 'Get started free')}
               <ArrowRight size={15} strokeWidth={1.75} />
             </Button>
             <a
@@ -77,7 +78,6 @@ export function CompanyFooter({ isAuthenticated, onPrimaryCta }: CompanyFooterPr
               </p>
 
               <div className="flex flex-wrap items-center gap-4 pt-1">
-                <StatusDot tone="green" label="All systems operational" />
                 <span className="font-mono-tabular text-[11px] text-[#726E68]">
                   Powered by WSO2
                 </span>

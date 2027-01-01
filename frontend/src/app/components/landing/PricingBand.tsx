@@ -82,7 +82,7 @@ function AnimatedPrice({ amount }: { amount: number }) {
 
 export function PricingBand() {
   const [annual, setAnnual] = useState(true)
-  const { isAuthenticated, currentWorkspace } = useApp()
+  const { isAuthenticated, superAdminEligible, currentWorkspace, pendingInvites } = useApp()
   const navigate = useNavigate()
 
   const handlePlanAction = (planId: string) => {
@@ -91,7 +91,15 @@ export function PricingBand() {
       return
     }
     if (isAuthenticated) {
-      navigate(currentWorkspace ? `/${currentWorkspace.slug}/dashboard` : '/register')
+      if (superAdminEligible) {
+        navigate('/admin')
+      } else if (currentWorkspace) {
+        navigate(`/${currentWorkspace.slug}/dashboard`)
+      } else if (pendingInvites.length > 0) {
+        navigate('/invite')
+      } else {
+        navigate('/register')
+      }
       return
     }
     navigate('/login')
