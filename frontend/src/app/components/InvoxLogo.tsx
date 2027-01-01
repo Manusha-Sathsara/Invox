@@ -12,12 +12,12 @@ export function InvoxLogo({ compact = false, className = '', showDot = true }: I
   if (compact) {
     return (
       <span
-        className={`inline-flex items-center justify-center w-8 h-8 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--bg-raised)] ${className}`}
+        className={`inline-flex items-center justify-center w-full h-9 rounded-[9px] border border-[var(--hairline-strong)] bg-[var(--bg-canvas)]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] ${className}`}
         aria-label="Invox"
       >
-        <svg viewBox="0 0 180 260" className="w-3.5 h-5" fill="currentColor" aria-hidden="true">
-          <path d="M52 24l56-18v234H52V24z" />
-          <circle cx="140" cy="212" r="24" fill="var(--accent)" />
+        <svg viewBox="0 0 64 64" className="w-6 h-6" fill="none" aria-hidden="true">
+          <path d="M20.5 16.5L32 12.5V51.5H20.5V16.5Z" fill="currentColor" />
+          <circle cx="43.5" cy="44.5" r="6.5" fill="var(--accent)" />
         </svg>
       </span>
     )
