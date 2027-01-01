@@ -148,7 +148,10 @@ if [ -n "${ASGARDEO_ORG}" ]; then
             additionalProperties: {
                 org_name: $org,
                 mgmt_client_id: "unused-oob",
-                mgmt_client_secret: "unused-oob"
+                mgmt_client_secret: "unused-oob",
+                APIM_GLOBAL_SCOPES: "unused-oob",
+                asgardeo_api_resource_management_endpoint: ("https://api.asgardeo.io/t/" + $org + "/api/server/v1/api-resources"),
+                asgardeo_roles_endpoint: ("https://api.asgardeo.io/t/" + $org + "/scim2/v2/Roles")
             },
             enableTokenGeneration: false,
             enableMapOAuthConsumerApps: true,
