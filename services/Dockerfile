@@ -36,7 +36,7 @@ RUN mvn -B -pl "${SERVICE_NAME}" -am -DskipTests package && \
 # ---------------------------------------------------------------------------
 # Runtime stage: minimal Alpine JRE, numeric non-root UID, read-only rootfs ready
 # ---------------------------------------------------------------------------
-FROM eclipse-temurin:21-jre-alpine AS runtime
+FROM eclipse-temurin:25-jre-alpine AS runtime
 ARG SERVER_PORT=8081
 
 RUN addgroup -S -g 10001 invox && \
