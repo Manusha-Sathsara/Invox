@@ -53,7 +53,7 @@ jobs:
       owner_lower: ${{ steps.meta.outputs.owner_lower }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Compute lowercase GHCR owner and immutable image tag
         id: meta
@@ -97,7 +97,7 @@ jobs:
       packages: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Compute lowercase GHCR owner and immutable image tag
         id: meta
