@@ -21,7 +21,6 @@ import {
 } from '../lib/format'
 import type { AnalyticsRange, AnalyticsSummary, Invoice } from '../types'
 import {
-  Button,
   KpiCard,
   StatusDot,
   formatStatusLabel,
@@ -109,20 +108,9 @@ export function Dashboard() {
             {new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(new Date())}
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          {error && <p className="text-[12px] text-[var(--negative)]">{error}</p>}
-          {can('invoices:write') && (
-            <Button
-              variant="accent"
-              size="md"
-              onClick={() => navigate(`${base}/invoices/new`)}
-              className="shadow-[0_8px_24px_rgba(255,107,0,0.22)]"
-            >
-              <Plus size={14} strokeWidth={1.75} />
-              New invoice
-            </Button>
-          )}
-        </div>
+        {error && (
+          <p className="text-[12px] text-[var(--negative)]">{error}</p>
+        )}
       </motion.div>
 
       {/* First-run checklist when workspace has no invoices yet */}
