@@ -36,6 +36,12 @@ if [ -z "${TOML_ORIGINS}" ]; then
 fi
 
 # 2. Optional dedicated signing keystore (replaces default wso2carbon.jks in cloud/Azure)
+# Supports either a mounted file (WSO2_KEYSTORE_PATH) or base64-encoded secret (WSO2_KEYSTORE_B64) for ACA.
+if [ -n "${WSO2_KEYSTORE_B64:-}" ] && [ -z "${WSO2_KEYSTORE_PATH:-}" ]; then
+    WSO2_KEYSTORE_PATH="/tmp/invox-apim.p12"
+    printf '%s' "${WSO2_KEYSTORE_B64}" | base64 -d > "${WSO2_KEYSTORE_PATH}"
+    chmod 600 "${WSO2_KEYSTORE_PATH}"
+fi
 CUSTOM_KEYSTORE_TOML=""
 if [ -n "${WSO2_KEYSTORE_PATH:-}" ] && [ -f "${WSO2_KEYSTORE_PATH}" ]; then
     KEYSTORE_FILE=$(basename "${WSO2_KEYSTORE_PATH}")
