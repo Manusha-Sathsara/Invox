@@ -1,0 +1,51 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Production overlay intentionally omits in-cluster Postgres, Mailpit, and Secret manifests.
+# Provision invox-secrets & invox-certs externally via Azure Key Vault CSI / External Secrets Operator.
+resources:
+  - ../../base
+  - hpa.yaml
+  - pdb.yaml
+  - ingress.yaml
+
+patches:
+  - path: configmap-patch.yaml
+  # HA replicas >= 2 for PDB-protected services so kubectl drain / node upgrades never stall
+  - target:
+      kind: Deployment
+      name: tenant-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: invoice-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+
+images:
+  - name: invox-tenant-service
+    newName: ghcr.io/manusha-sathsara/invox-tenant-service
+    newTag: latest
+  - name: invox-customer-service
+    newName: ghcr.io/manusha-sathsara/invox-customer-service
+    newTag: latest
+  - name: invox-product-service
+    newName: ghcr.io/manusha-sathsara/invox-product-service
+    newTag: latest
+  - name: invox-invoice-service
+    newName: ghcr.io/manusha-sathsara/invox-invoice-service
+    newTag: latest
+  - name: invox-payment-service
+    newName: ghcr.io/manusha-sathsara/invox-payment-service
+    newTag: latest
+  - name: invox-notification-pdf-service
+    newName: ghcr.io/manusha-sathsara/invox-notification-pdf-service
+    newTag: latest
+  - name: invox-frontend
+    newName: ghcr.io/manusha-sathsara/invox-frontend
+    newTag: latest

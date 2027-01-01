@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: invox-config
+  namespace: invox
+data:
+  # Replace <YOUR_PG_SERVER> with your managed Azure PostgreSQL Flexible Server hostname
+  DB_URL: "jdbc:postgresql://<YOUR_PG_SERVER>.postgres.database.azure.com:5432/invox_db?sslmode=require"
+  FRONTEND_URL: "https://invox-orpin.vercel.app"
+  INVOX_SUPER_ADMIN_REQUIRE_SCOPES: "true"
+  INVOX_SUPER_ADMIN_ALLOW_EMAIL_BOOTSTRAP: "false"
+  INVOX_SUPER_ADMIN_REQUIRE_EMAIL_VERIFIED: "true"
+  SMTP_HOST: "smtp.gmail.com"
+  SMTP_PORT: "587"
+  SMTP_AUTH: "true"
+  SMTP_STARTTLS: "true"
+  SMTP_STARTTLS_REQUIRED: "true"
+  MAIL_ENABLED: "true"
+  MAIL_HEALTH_ENABLED: "false"

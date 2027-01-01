@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: invox-config
+  namespace: invox
+data:
+  MAIL_ENABLED: "true"
+  FRONTEND_URL: "http://invox.local"

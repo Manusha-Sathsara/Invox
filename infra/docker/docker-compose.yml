@@ -1,0 +1,310 @@
+# Invox Local Full-Stack Docker Compose
+#
+# Recommended usage from repository root (loads root .env automatically):
+#   docker compose up -d --build
+#   docker compose --profile frontend --profile gateway up -d --build
+#
+# Direct invocation from anywhere:
+#   docker compose --env-file .env -f infra/docker/docker-compose.yml up -d --build
+
+x-invox-service: &invox-service
+  env_file:
+    - path: ../../.env
+      required: false
+  volumes:
+    # Least-privilege: downstream services mount ONLY the APIM public verification cert.
+    # tenant-service additionally mounts workspace-private.pem below.
+    - ../../gateway/certs/apim-public.pem:/run/secrets/certs/apim-public.pem:ro
+  read_only: true
+  tmpfs:
+    - /tmp:size=128m
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  networks:
+    - invox-net
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: invox-postgres
+    env_file:
+      - path: ../../.env
+        required: false
+    environment:
+      POSTGRES_DB: ${DB_NAME:-invox_db}
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${DB_PASSWORD:-}}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - invox_pg_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - invox-net
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    container_name: invox-mailpit
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    restart: unless-stopped
+    networks:
+      - invox-net
+
+  tenant-service:
+    <<: *invox-service
+    container_name: invox-tenant-service
+    build:
+      context: ../../services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: tenant-service
+        SERVER_PORT: "8081"
+    ports:
+      - "8081:8081"
+    volumes:
+      - ../../gateway/certs/apim-public.pem:/run/secrets/certs/apim-public.pem:ro
+      - ../../gateway/certs/workspace-private.pem:/run/secrets/certs/workspace-private.pem:ro
+    environment:
+      SERVER_PORT: "8081"
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      WORKSPACE_TOKEN_PRIVATE_KEY_PATH: /run/secrets/certs/workspace-private.pem
+      WORKSPACE_TOKEN_TTL_SECONDS: ${WORKSPACE_TOKEN_TTL_SECONDS:-300}
+      APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
+      APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      SMTP_HOST: ${COMPOSE_SMTP_HOST:-mailpit}
+      SMTP_PORT: ${COMPOSE_SMTP_PORT:-1025}
+      SMTP_AUTH: ${COMPOSE_SMTP_AUTH:-false}
+      SMTP_STARTTLS: ${COMPOSE_SMTP_STARTTLS:-false}
+      SMTP_STARTTLS_REQUIRED: ${COMPOSE_SMTP_STARTTLS_REQUIRED:-false}
+      MAIL_ENABLED: ${MAIL_ENABLED:-true}
+      MAIL_HEALTH_ENABLED: "false"
+      INVOX_SUPER_ADMIN_REQUIRE_SCOPES: ${INVOX_SUPER_ADMIN_REQUIRE_SCOPES:-true}
+      INVOX_SUPER_ADMIN_ALLOW_EMAIL_BOOTSTRAP: ${INVOX_SUPER_ADMIN_ALLOW_EMAIL_BOOTSTRAP:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  customer-service:
+    <<: *invox-service
+    container_name: invox-customer-service
+    build:
+      context: ../../services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: customer-service
+        SERVER_PORT: "8082"
+    ports:
+      - "8082:8082"
+    environment:
+      SERVER_PORT: "8082"
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
+      APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
+      TENANT_JWKS_URI: http://tenant-service:8081/.well-known/jwks.json
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tenant-service:
+        condition: service_healthy
+
+  product-service:
+    <<: *invox-service
+    container_name: invox-product-service
+    build:
+      context: ../../services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: product-service
+        SERVER_PORT: "8083"
+    ports:
+      - "8083:8083"
+    environment:
+      SERVER_PORT: "8083"
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
+      APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
+      TENANT_JWKS_URI: http://tenant-service:8081/.well-known/jwks.json
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tenant-service:
+        condition: service_healthy
+
+  invoice-service:
+    <<: *invox-service
+    container_name: invox-invoice-service
+    build:
+      context: ../../services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: invoice-service
+        SERVER_PORT: "8084"
+    ports:
+      - "8084:8084"
+    environment:
+      SERVER_PORT: "8084"
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
+      APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
+      TENANT_JWKS_URI: http://tenant-service:8081/.well-known/jwks.json
+      TENANT_SERVICE_URL: http://tenant-service:8081
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tenant-service:
+        condition: service_healthy
+
+  payment-service:
+    <<: *invox-service
+    container_name: invox-payment-service
+    build:
+      context: ../../services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: payment-service
+        SERVER_PORT: "8085"
+    ports:
+      - "8085:8085"
+    environment:
+      SERVER_PORT: "8085"
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
+      APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
+      TENANT_JWKS_URI: http://tenant-service:8081/.well-known/jwks.json
+      INVOICE_SERVICE_URL: http://invoice-service:8084
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tenant-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
+
+  notification-pdf-service:
+    <<: *invox-service
+    container_name: invox-notification-pdf-service
+    build:
+      context: ../../services
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: notification-pdf-service
+        SERVER_PORT: "8086"
+    ports:
+      - "8086:8086"
+    environment:
+      SERVER_PORT: "8086"
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-invox_db}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      APIM_ASSERTION_PUBLIC_KEY_PATH: /run/secrets/certs/apim-public.pem
+      APIM_ASSERTION_ISSUER: ${APIM_ASSERTION_ISSUER:-wso2.org/products/am}
+      TENANT_JWKS_URI: http://tenant-service:8081/.well-known/jwks.json
+      TENANT_SERVICE_URL: http://tenant-service:8081
+      INVOICE_SERVICE_URL: http://invoice-service:8084
+      SMTP_HOST: ${COMPOSE_SMTP_HOST:-mailpit}
+      SMTP_PORT: ${COMPOSE_SMTP_PORT:-1025}
+      SMTP_AUTH: ${COMPOSE_SMTP_AUTH:-false}
+      SMTP_STARTTLS: ${COMPOSE_SMTP_STARTTLS:-false}
+      SMTP_STARTTLS_REQUIRED: ${COMPOSE_SMTP_STARTTLS_REQUIRED:-false}
+      MAIL_ENABLED: ${MAIL_ENABLED:-true}
+      MAIL_HEALTH_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tenant-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  frontend:
+    profiles: ["frontend"]
+    container_name: invox-frontend
+    build:
+      context: ../../frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_ASGARDEO_BASE_URL: ${VITE_ASGARDEO_BASE_URL:-https://api.asgardeo.io/t/invox}
+        VITE_ASGARDEO_CLIENT_ID: ${ASGARDEO_CLIENT_ID:-ngkzdr_MqLyTWSyjV6kh4xyB29wa}
+        VITE_ASGARDEO_SIGN_IN_REDIRECT_URL: ${VITE_ASGARDEO_SIGN_IN_REDIRECT_URL:-http://localhost:5173/callback}
+        VITE_ASGARDEO_SIGN_OUT_REDIRECT_URL: ${VITE_ASGARDEO_SIGN_OUT_REDIRECT_URL:-http://localhost:5173}
+        VITE_ASGARDEO_SCOPES: ${VITE_ASGARDEO_SCOPES:-openid,profile,email}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8280}
+    ports:
+      - "5173:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks:
+      - invox-net
+
+  wso2-apim:
+    profiles: ["gateway"]
+    container_name: invox-wso2-apim
+    build:
+      context: ../../gateway
+      dockerfile: Dockerfile
+    env_file:
+      - path: ../../.env
+        required: false
+    environment:
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,https://localhost:9443}
+      INVOX_AUTO_BOOTSTRAP: ${INVOX_AUTO_BOOTSTRAP:-true}
+      ASGARDEO_ORG: ${ASGARDEO_ORG:-invox}
+      ASGARDEO_CLIENT_ID: ${ASGARDEO_CLIENT_ID:-ngkzdr_MqLyTWSyjV6kh4xyB29wa}
+      GATEWAY_VHOST: localhost
+      TENANT_BACKEND_URL: http://tenant-service:8081
+      CUSTOMER_BACKEND_URL: http://customer-service:8082
+      PRODUCT_BACKEND_URL: http://product-service:8083
+      INVOICE_BACKEND_URL: http://invoice-service:8084
+      PAYMENT_BACKEND_URL: http://payment-service:8085
+      NOTIFICATION_BACKEND_URL: http://notification-pdf-service:8086
+    ports:
+      - "8280:8280"
+      - "8243:8243"
+      - "9443:9443"
+    mem_limit: 3g
+    depends_on:
+      tenant-service:
+        condition: service_healthy
+      customer-service:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+      invoice-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      notification-pdf-service:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - invox-net
+
+volumes:
+  invox_pg_data:
+
+networks:
+  invox-net:
+    driver: bridge

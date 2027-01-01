@@ -1,0 +1,15 @@
+# Scoped Gitleaks fingerprint allowlist for verified non-secret constants & runtime-generated test fixtures.
+# Every entry is pinned to an exact file:rule:line fingerprint; any other line in these files is still scanned.
+
+# PEM parser boundary constant ("-----BEGIN PRIVATE KEY-----"), contains no key material
+services/tenant-service/src/main/java/com/invox/tenant/security/WorkspaceTokenService.java:private-key:52
+
+# Intentional dummy malformed JWT ("...invalid-sig-marker") used to verify 401 responses never leak raw tokens
+services/invox-common-security/src/test/java/com/invox/security/DualTokenAuthFilterTest.java:jwt:491
+
+# Dummy sequential hex string ("0123456789abcdef...") testing HS256 algorithm-confusion rejection
+services/invox-common-security/src/test/java/com/invox/security/RsaJwtVerifierTest.java:generic-api-key:43
+
+# Ephemeral runtime KeyPairGenerator PEM header assembly in unit tests (no static key)
+services/tenant-service/src/test/java/com/invox/tenant/security/WorkspaceTokenServiceTest.java:private-key:70
+services/tenant-service/src/test/java/com/invox/tenant/security/WorkspaceTokenServiceTest.java:private-key:124

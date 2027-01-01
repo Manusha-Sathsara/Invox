@@ -1,0 +1,114 @@
+name: CI — Build, Test & Infra Validate
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend-verify:
+    name: Backend (Java 21 + Maven verify)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Build and verify all 7 Maven modules
+        working-directory: services
+        run: mvn -B verify
+
+  frontend-verify:
+    name: Frontend (TypeScript + Vite build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Type-check
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Production build
+        working-directory: frontend
+        run: npm run build
+
+  infra-validate:
+    name: Infra (Compose, Kustomize, Kubeconform & Dockerfiles)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose (subdir & root include)
+        run: |
+          docker compose -f infra/docker/docker-compose.yml --profile frontend --profile gateway config --quiet
+          docker compose --profile frontend --profile gateway config --quiet
+
+      - name: Install kubeconform
+        run: |
+          KUBECONFORM_VERSION=v0.6.7
+          curl -sSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar -xz -C /usr/local/bin kubeconform
+          kubeconform -v
+
+      - name: Render and schema-validate Kustomize overlays
+        run: |
+          kubectl kustomize infra/k8s/overlays/local | kubeconform -strict -summary
+          kubectl kustomize infra/k8s/overlays/prod  | kubeconform -strict -summary
+
+      - name: Verify production overlay emits zero Secret overwrite manifests
+        run: |
+          if kubectl kustomize infra/k8s/overlays/prod | grep -q '^kind: Secret$'; then
+            echo "ERROR: overlays/prod must not emit Secret manifests." >&2
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Verify Java microservice Dockerfile build (tenant-service)
+        uses: docker/build-push-action@v6
+        with:
+          context: services
+          file: services/Dockerfile
+          push: false
+          build-args: |
+            SERVICE_NAME=tenant-service
+            SERVER_PORT=8081
+          cache-from: type=gha,scope=invox-ci-services
+          cache-to: type=gha,mode=max,scope=invox-ci-services
+
+      - name: Verify Frontend Dockerfile build
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          push: false
+          cache-from: type=gha,scope=invox-ci-frontend
+          cache-to: type=gha,mode=max,scope=invox-ci-frontend
