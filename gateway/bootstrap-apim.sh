@@ -145,6 +145,11 @@ if [ -n "${ASGARDEO_ORG}" ]; then
                     }
                 }
             ],
+            additionalProperties: {
+                org_name: $org,
+                mgmt_client_id: "unused-oob",
+                mgmt_client_secret: "unused-oob"
+            },
             enableTokenGeneration: false,
             enableMapOAuthConsumerApps: true,
             enableOAuthAppCreation: false,
